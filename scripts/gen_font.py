@@ -27,12 +27,16 @@ def collect_codepoints():
     cps = set(range(0x20, 0x7F))  # printable ASCII
     for ch in EXTRA_PUNCT:
         cps.add(ord(ch))
+    # 只扫字符串字面量——扫全源文件会把中文注释里的字也收进来，
+    # 码点膨胀 4 倍撑爆 glyph atlas（853 字溢出导致全部文字丢失）
+    import re
     for sub in ("*.cpp", "*.hpp"):
         for path in sorted(__import__("glob").glob(os.path.join(ROOT, "src", sub))):
             text = open(path, encoding="utf-8").read()
-            for ch in text:
-                if ord(ch) >= 0x80:
-                    cps.add(ord(ch))
+            for m in re.finditer(r'"(?:[^"\\]|\\.)*"', text):
+                for ch in m.group(0):
+                    if ord(ch) >= 0x80:
+                        cps.add(ord(ch))
     return sorted(cps)
 
 def main():
