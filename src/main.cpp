@@ -96,6 +96,10 @@ struct App {
     Pos choiceA{-1, -1};              // 被拖的棋子（配对固定一端）
     std::vector<Pos> choiceCands;     // 各方向候选配对子
 
+    // 拖动提示：无直接对子时提示一个能促成消除的拖动（棋子红框+方向箭头）
+    Pos dragHintPiece{-1, -1};
+    int dragHintDr = 0, dragHintDc = 0, dragHintSteps = 0;
+
     std::vector<FloatText> texts;
 
     uint64_t lastTick = 0;
@@ -454,19 +458,34 @@ struct App {
 
     void showHint() {
         Pos a, b;
+        dragHintPiece = {-1, -1};
         if (game.findPair(a, b)) {
             hintA = a;
             hintB = b;
             hintTimer = 3.0f;
             audio.play(Sfx::Select);
-        } else {
-            // 死局反馈——红色醒目提示（点提示却无一可消时必须有响应）
-            audio.play(Sfx::Invalid);
-            addText(layout.boardRect.x + layout.boardRect.w / 2,
-                    layout.boardRect.y + layout.boardRect.h / 2, "死局了，快打乱！",
-                    rgba(255, 235, 160), 1.6f);
-            dirty = true;
+            return;
         }
+        // 无直接对子≠死局——找一个能促成消除的拖动来提示（用户要求）
+        Pos dp;
+        int ddr = 0, ddc = 0, dst = 0;
+        if (findProductiveDrag(dp, ddr, ddc, dst)) {
+            hintA = hintB = {-1, -1};
+            dragHintPiece = dp;
+            dragHintDr = ddr;
+            dragHintDc = ddc;
+            dragHintSteps = dst;
+            hintTimer = 3.0f;
+            audio.play(Sfx::Select);
+            SDL_Log("hint: drag (%d,%d) dir(%d,%d) x%d", dp.r, dp.c, ddr, ddc, dst);
+            return;
+        }
+        // 真死局反馈——醒目提示（点提示却无一可消时必须有响应）
+        audio.play(Sfx::Invalid);
+        addText(layout.boardRect.x + layout.boardRect.w / 2,
+                layout.boardRect.y + layout.boardRect.h / 2, "死局了，快打乱！",
+                rgba(255, 235, 160), 1.6f);
+        dirty = true;
     }
 
     void manualShuffle() {
@@ -591,6 +610,8 @@ struct App {
                 if (hasSelection && selected.r == r && selected.c == c) sel = 1;
                 else if (hintTimer > 0 && ((hintA.r == r && hintA.c == c) || (hintB.r == r && hintB.c == c)))
                     sel = 2;
+                else if (hintTimer > 0 && dragHintPiece.r == r && dragHintPiece.c == c)
+                    sel = 2;  // 拖动提示的抓取子
                 if (choosing) {
                     if (choiceA.r == r && choiceA.c == c) sel = 1;  // 被拖子绿框
                     for (const Pos& cp : choiceCands)
@@ -611,6 +632,35 @@ struct App {
                 Cell ghost{sp.word, sp.type};
                 rr.drawCell(rc, ghost, 0, 1.0f, pulse, game.levelNum * 7);
             }
+        }
+
+        // 拖动提示箭头：从抓取子中心沿拖动方向，脉动滑行暗示运动方向
+        if (hintTimer > 0 && dragHintPiece.r > 0 && !dragging) {
+            SDL_FPoint cc = cellCenter(dragHintPiece.r, dragHintPiece.c);
+            float pitch = layout.cellSize + layout.cellGap;
+            float sgn = dragHintSteps > 0 ? 1.0f : -1.0f;
+            float ux = dragHintDc * sgn, uy = dragHintDr * sgn;  // 单位方向(x=列,y=行)
+            float slide = (0.5f + 0.5f * std::sin(pulse * 6.0f)) * pitch * 0.25f;
+            float ax = cc.x + ux * (layout.cellSize * 0.45f + slide);
+            float ay = cc.y + uy * (layout.cellSize * 0.45f + slide);
+            float len = std::fabs((float)dragHintSteps) * pitch * 0.8f;
+            float ex = ax + ux * len, ey = ay + uy * len;
+            // 箭杆+箭头多边形（垂直向量 (-uy,ux)）
+            float sw = layout.cellSize * 0.09f;   // 杆半宽
+            float hw = layout.cellSize * 0.22f;   // 箭头半宽
+            float hl = layout.cellSize * 0.28f;   // 箭头长
+            float px = -uy, py = ux;
+            float bx = ex - ux * hl, by = ey - uy * hl;  // 箭头根部
+            SDL_FColor ac{255, 80, 70, 230};
+            SDL_FPoint shaft[4] = {
+                {ax + px * sw, ay + py * sw}, {ax - px * sw, ay - py * sw},
+                {bx - px * sw, by - py * sw}, {bx + px * sw, by + py * sw},
+            };
+            rr.fillConvex(shaft, 4, ac);
+            SDL_FPoint head[3] = {
+                {bx + px * hw, by + py * hw}, {bx - px * hw, by - py * hw}, {ex, ey},
+            };
+            rr.fillConvex(head, 3, ac);
         }
 
         // 拖动层：链上棋子按轴向偏移绘制。视觉锚点是原位+dragDelta；
