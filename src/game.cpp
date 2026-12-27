@@ -88,8 +88,8 @@ bool Game::canEliminate(int r1, int c1, int r2, int c2) const {
     const Cell& b = board[r2][c2];
     if (a.word != b.word || a.word <= 0 || b.word <= 0) return false;
     if (r1 == r2 && c1 == c2) return false;
-    return straightClear(r1, c1, r2, c2) || oneCornerClear(r1, c1, r2, c2) ||
-           twoCornerClear(r1, c1, r2, c2);
+    // 用户确认：只有直线方向（同行/同列无遮挡）可消，不允许折弯
+    return straightClear(r1, c1, r2, c2);
 }
 
 // 重建连通路径（含两端点）。与 canEliminate 同构但记录拐角。
