@@ -91,6 +91,11 @@ struct App {
     Pos hintA{-1, -1}, hintB{-1, -1};
     float hintTimer = 0;
 
+    // 拖动多候选选择：被抓子可与多个方向的同词子配对时，等玩家点选消哪边
+    bool choosing = false;
+    Pos choiceA{-1, -1};              // 被拖的棋子（配对固定一端）
+    std::vector<Pos> choiceCands;     // 各方向候选配对子
+
     std::vector<FloatText> texts;
 
     uint64_t lastTick = 0;
@@ -190,6 +195,8 @@ struct App {
         pops.clear();
         shakes.clear();
         reverting = false;
+        choosing = false;
+        choiceCands.clear();
         levelStartMs = SDL_GetTicks();
         dirty = true;
     }
@@ -230,6 +237,19 @@ struct App {
     }
 
     void tapCell(int r, int c) {
+        // 拖动多候选选择中：点候选子确认消除，点其它无效（模态微状态）
+        if (choosing) {
+            for (const Pos& cp : choiceCands) {
+                if (cp.r == r && cp.c == c) {
+                    choosing = false;
+                    choiceCands.clear();
+                    doEliminate(choiceA, cp);
+                    return;
+                }
+            }
+            audio.play(Sfx::Invalid);
+            return;
+        }
         Cell& cell = game.board[r][c];
         if (!cell.isPiece()) {
             hasSelection = false;
@@ -450,7 +470,7 @@ struct App {
     }
 
     void manualShuffle() {
-        if (phase != Phase::Idle) return;
+        if (phase != Phase::Idle || choosing) return;
         if (game.shuffleCount < game.maxShuffles) {
             phase = Phase::Shuffling;
             shuffleT = 0;
@@ -571,6 +591,11 @@ struct App {
                 if (hasSelection && selected.r == r && selected.c == c) sel = 1;
                 else if (hintTimer > 0 && ((hintA.r == r && hintA.c == c) || (hintB.r == r && hintB.c == c)))
                     sel = 2;
+                if (choosing) {
+                    if (choiceA.r == r && choiceA.c == c) sel = 1;  // 被拖子绿框
+                    for (const Pos& cp : choiceCands)
+                        if (cp.r == r && cp.c == c) sel = 2;      // 候选红框
+                }
                 rr.drawCell(rc, cell, sel, alpha, pulse, game.levelNum * 7, pieceScale, pieceAngle);
             }
         }
@@ -856,7 +881,7 @@ struct App {
 
     // 拖动中：超阈值锁方向轴，整块跟随手指（像素级钳制在可移动范围内）
     void dragMove(float x, float y) {
-        if (!pressOnPiece || phase != Phase::Idle) return;
+        if (!pressOnPiece || phase != Phase::Idle || choosing) return;
         float dx = x - pressX, dy = y - pressY;
         if (!dragging) {
             if (dx * dx + dy * dy < 100.0f) return;  // 10px 阈值（同原版）
@@ -889,11 +914,22 @@ struct App {
             steps = std::clamp(steps, -dragInfo.maxBwd, dragInfo.maxFwd);
             if (steps != 0) {
                 Pos ea, eb;
-                if (game.applyDrag(dragInfo, steps, &ea, &eb)) {
-                    // 拖动促成配对——直接自动消除（连线动画走正常消除流程）。
+                std::vector<Pos> cands;
+                if (game.applyDrag(dragInfo, steps, &ea, &eb, &cands)) {
+                    // 拖动促成配对。多个方向都有候选时交给玩家选择消哪边；
+                    // 唯一候选直接自动消除（连线动画走正常消除流程）。
                     // 链上其余棋子从手指偏移位置滑向吸附位（不瞬移——瞬移看起来
                     // 像"棋子随机出现在空格"）
-                    doEliminate(ea, eb);
+                    if (cands.size() > 1) {
+                        choosing = true;
+                        choiceA = ea;
+                        choiceCands = cands;
+                        audio.play(Sfx::Select);
+                        addText(cellCenter(ea.r, ea.c).x, cellCenter(ea.r, ea.c).y - layout.cellSize,
+                                "点选要消的一方", {255, 220, 80, 255}, 1.6f);
+                    } else {
+                        doEliminate(ea, eb);
+                    }
                     reverting = true;
                     revertT = 0;
                     revertFrom = dragDelta;
@@ -943,6 +979,7 @@ struct App {
             hintTimer -= dt;
             dirty = true;  // 高亮无动画驱动，须持续重绘（否则被 dirty 门控跳过）
         }
+        if (choosing) dirty = true;  // 候选高亮脉动
 
         if (syncMode && !syncFired && pulse >= 3.0f) {
             syncFired = true;

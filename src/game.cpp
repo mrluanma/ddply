@@ -658,15 +658,15 @@ DragInfo Game::computeDrag(int r, int c, int dr, int dc) const {
     return info;
 }
 
-bool Game::applyDrag(DragInfo& info, int steps, Pos* elimA, Pos* elimB) {
+bool Game::applyDrag(DragInfo& info, int steps, Pos* elimA, Pos* elimB, std::vector<Pos>* allCands) {
     if (info.chain.empty() || steps == 0) return false;
     if (steps > info.maxFwd || -steps > info.maxBwd) return false;
-    return applyDragInternal(info, steps, true, elimA, elimB);
+    return applyDragInternal(info, steps, true, elimA, elimB, allCands);
 }
 
 // 移动链并验证：移动后链上至少一个棋子能与同 word 棋子连通消除，否则回退。
 // requireMatch=false 时无条件移动（内部/测试用）。
-bool Game::applyDragInternal(DragInfo& info, int steps, bool requireMatch, Pos* elimA, Pos* elimB) {
+bool Game::applyDragInternal(DragInfo& info, int steps, bool requireMatch, Pos* elimA, Pos* elimB, std::vector<Pos>* allCands) {
     // 目标格必须都在棋盘内且为空或属于链本身
     auto inChain = [&](int r, int c) {
         for (const Pos& p : info.chain)
@@ -700,14 +700,16 @@ bool Game::applyDragInternal(DragInfo& info, int steps, bool requireMatch, Pos* 
         // 原版规则（Level02Ctl.testCanEliminate）：只检测被抓住的棋子——
         // 它在新位置沿四个方向的直线上，最近的棋子（视线无遮挡，可跨空洞/空格）
         // 若有同词者即配对成功。注意不是折线连通判定：拖动奖励的是直线对齐。
-        bool anyMatch = false;
+        // 收集全部 4 方向的候选配对（每方向至多一个：视线内最近棋子）。
+        // 多于一个候选时由上层让玩家选择消哪边（用户确认）
+        std::vector<Pos> cands;
         const Pos& gp = info.chain[info.grabbedIdx];
         int gr = gp.r + info.dr * steps, gc = gp.c + info.dc * steps;
         int w = board[gr][gc].word;
         if (w > 0) {
             static const int kDr4[] = {-1, 1, 0, 0};
             static const int kDc4[] = {0, 0, -1, 1};
-            for (int d = 0; d < 4 && !anyMatch; ++d) {
+            for (int d = 0; d < 4; ++d) {
                 for (int k = 1;; ++k) {
                     int nr = gr + kDr4[d] * k, nc = gc + kDc4[d] * k;
                     if (nr < 1 || nr > kRows || nc < 1 || nc > kCols) break;
@@ -715,14 +717,16 @@ bool Game::applyDragInternal(DragInfo& info, int steps, bool requireMatch, Pos* 
                     if (cell.word == 0 && !cell.isObstacle()) continue;  // 空格/孔洞穿过
                     if (cell.isObstacle()) break;                        // 障碍墙遮挡
                     if (nr == gr && nc == gc) continue;
-                    if (cell.word == w) {
-                        anyMatch = true;
-                        if (elimA) *elimA = {gr, gc};
-                        if (elimB) *elimB = {nr, nc};
-                    }
+                    if (cell.word == w) cands.push_back({nr, nc});
                     break;  // 遇到任意棋子即停（视线被挡）
                 }
             }
+        }
+        bool anyMatch = !cands.empty();
+        if (anyMatch) {
+            if (elimA) *elimA = {gr, gc};
+            if (elimB) *elimB = cands[0];
+            if (allCands) *allCands = cands;
         }
         if (!anyMatch) {
             // 回退原位（反向移动不验证）

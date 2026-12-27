@@ -132,9 +132,10 @@ public:
     DragInfo computeDrag(int r, int c, int dr, int dc) const;
     // 执行拖动：链整体沿轴向移动 steps 格（正=dr,dc 方向）。
     // 移动后链上棋子无一能配对消除则自动回退，返回 false；成功保留返回 true。
-    bool applyDrag(DragInfo& info, int steps, Pos* elimA = nullptr, Pos* elimB = nullptr);
+    bool applyDrag(DragInfo& info, int steps, Pos* elimA = nullptr, Pos* elimB = nullptr,
+                   std::vector<Pos>* allCands = nullptr);
     bool applyDragInternal(DragInfo& info, int steps, bool requireMatch, Pos* elimA = nullptr,
-                           Pos* elimB = nullptr);
+                           Pos* elimB = nullptr, std::vector<Pos>* allCands = nullptr);
 
     // 找一对可消棋子（提示用）；无解返回 false
     bool findPair(Pos& a, Pos& b) const;
