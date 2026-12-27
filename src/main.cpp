@@ -475,7 +475,9 @@ struct App {
             for (int c = 1; c <= kCols; ++c) {
                 const Cell& cell = game.board[r][c];
                 bool isHole = !game.inBoard[r][c];
-                if (isHole) continue;  // 孔洞：透出土壤背景
+                // 孔洞仅在无子时透出土壤背景——棋子可被拖入孔洞（原版规则：
+                // 矩形内空格皆可入），有子必须渲染，否则棋子"消失"直到下次拖动
+                if (isHole && cell.word == 0) continue;
                 SDL_FRect rc = cellRectScreen(r, c);
                 if (cell.type == CellType::Empty && cell.word == 0) {
                     continue;  // 消除后的空格：无子无垫，透出背景（原版规则）
