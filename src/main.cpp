@@ -603,6 +603,7 @@ struct App {
             SDL_SetRenderDrawColor(sdl, 255, 255, 255, 255);
             SDL_FRect full{0, 0, 4000, 4000};
             SDL_RenderFillRect(sdl, &full);
+            SDL_SetRenderDrawBlendMode(sdl, SDL_BLENDMODE_BLEND);
         }
         SDL_RenderPresent(sdl);
     }

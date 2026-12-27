@@ -445,6 +445,9 @@ Layout computeLayout(float w, float h, int goalCount) {
 // ---------------------------------------------------------------------------
 bool Renderer::init(SDL_Renderer* r) {
     r_ = r;
+    // SDL3 默认 draw blend mode 是 NONE——不设置则所有矢量图形的 alpha
+    // 失效（连线渐隐、遮罩、粒子、AA 边缘全部渲染成不透明）
+    SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
     font_ = new GlyphFont();
     if (!font_->init(r_)) {
         SDL_Log("font init failed, continuing without text");
