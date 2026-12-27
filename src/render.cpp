@@ -92,12 +92,26 @@ public:
         stbtt_fontinfo info;
         stbtt_InitFont(&info, kFontTTF, stbtt_GetFontOffsetForIndex(kFontTTF, 0));
         float sc = stbtt_ScaleForPixelHeight(&info, bakePx_);
-        // Cap height: prefer a full-height CJK glyph box ('国'); fall back to
-        // 'H', then to the font ascent.
+        // CJK 参考字形：取子集中墨迹最满（字盒最高）的表意字。「国」不一定在
+        // 子集里（只收字面量后没有文案用它）；也不能取码点表第一个 CJK——
+        // 那是「一」，一根横线字盒又窄又高悬，当参考会把修正方向算反
+        uint32_t refCp = 0;
+        int refY0 = 0, refY1 = 0, refH = 0;
+        for (int i = 0; i < n; ++i) {
+            uint32_t cp = (uint32_t)kFontCodepoints[i];
+            if (cp < 0x4E00 || cp > 0x9FFF) continue;
+            int tx0 = 0, ty0 = 0, tx1 = 0, ty1 = 0;
+            if (stbtt_GetCodepointBox(&info, cp, &tx0, &ty0, &tx1, &ty1) && ty1 - ty0 > refH) {
+                refH = ty1 - ty0;
+                refCp = cp;
+                refY0 = ty0;
+                refY1 = ty1;
+            }
+        }
+        // Cap height: prefer the CJK reference box; fall back to 'H', then ascent.
         int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-        if (index_.count(0x56FD) && stbtt_GetCodepointBox(&info, 0x56FD, &x0, &y0, &x1, &y1) &&
-            y1 > 0) {
-            capBaked_ = y1 * sc;
+        if (refCp) {
+            capBaked_ = refY1 * sc;
         } else if (stbtt_GetCodepointBox(&info, 'H', &x0, &y0, &x1, &y1) && y1 > 0) {
             capBaked_ = y1 * sc;
         } else {
@@ -109,24 +123,22 @@ public:
         // 数字语境字符（0-9 / % + -）逐字形对齐 CJK 视觉中心：同基线下数字
         // 底部不下探（汉字下探），视觉中心偏高；3/3、+30g、50% 随汉字居中。
         // 句读标点（. , ! ? 等）保持基线对齐——居中会让它们浮起来。
-        {
-            int ax0 = 0, ay0 = 0, ax1 = 0, ay1 = 0;
-            if (stbtt_GetCodepointBox(&info, 0x56FD, &ax0, &ay0, &ax1, &ay1)) {
-                float cjkC = (ay0 + ay1) * 0.5f;
-                auto center = [&](int cp) {
+        if (refCp) {
+            int ay0 = refY0;
+            float cjkC = (refY0 + refY1) * 0.5f;
+            auto center = [&](int cp) {
                     int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
                     if (stbtt_GetCodepointBox(&info, cp, &bx0, &by0, &bx1, &by1) && by1 != by0)
                         dropBaked_[cp] = ((by0 + by1) * 0.5f - cjkC) * sc;
                 };
-                for (int cp = '0'; cp <= '9'; ++cp) center(cp);
-                for (int cp : {'/', '%', '+', '-'}) center(cp);
-                // 全角低标点。，、：该字体字盒悬在行间中部，违反中文排版
-                // （应贴基线）。把墨迹底缘（yMin）拉到基线略下。
-                for (int cp : {0x3001, 0x3002, 0xFF0C}) {
-                    int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
-                    if (stbtt_GetCodepointBox(&info, cp, &bx0, &by0, &bx1, &by1) && by1 != by0)
-                        dropBaked_[cp] = (by0 - (-10)) * sc;
-                }
+            for (int cp = '0'; cp <= '9'; ++cp) center(cp);
+            for (int cp : {'/', '%', '+', '-'}) center(cp);
+            // 全角低标点。，、：该字体字盒悬在行间中部，违反中文排版
+            // （应贴行底）。把墨迹底缘（yMin）拉到参考汉字墨迹底缘处。
+            for (int cp : {0x3001, 0x3002, 0xFF0C}) {
+                int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+                if (stbtt_GetCodepointBox(&info, cp, &bx0, &by0, &bx1, &by1) && by1 != by0)
+                    dropBaked_[cp] = (by0 - ay0) * sc;
             }
         }
 
