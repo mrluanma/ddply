@@ -20,7 +20,9 @@ LevelSpec getLevelSpec(int level) {
     // 滑动机制代码保留，如需恢复按关卡编排 moveType 即可。
     s.moveType = MoveType::None;
     // 视频版第2关即有 30+ 种图标同盘。种类数随关卡 20→30 递增
-    s.numKinds = level < 2 ? 20 : (level < 5 ? 25 : (level < 15 ? 28 : 30));
+    // 难度提升（用户确认）：每个图标最多出现 4 次（2 对）。满盘 140 格=70 对，
+    // 需要至少 35 种图标才能摆下——种类数整体上移（上限 40=贴图总数）
+    s.numKinds = level < 3 ? 35 : (level < 10 ? 38 : 40);
     // 布局自带火箭格或后期关卡给 1-2 对火箭
     int rocketCells = 0;
     for (int r = 0; r < kRows; ++r)
@@ -498,12 +500,23 @@ void Game::startLevel(int level, uint32_t customSeed) {
         deck.push_back(kWordRocket);
     }
     int animalPairs = pairs - spec.rocketPairs;
-    // 对子随机分配到各 word —— 视频版同一图标出现 4+ 次（多对共享图标），
-    // 分布不均匀；但保证每种至少一对（种类数直接影响难度观感）
+    // 对子随机分配到各 word——每个图标最多 2 对（4 张，用户确认的难度规则）。
+    // 保证每种至少一对；超出部分只从未达上限的种类里选
     std::vector<int> kinds;
     for (int k = 0; k < spec.numKinds; ++k) kinds.push_back(k + 1);  // word 1..numKinds
+    std::vector<int> pairCount(spec.numKinds + 1, 0);
     for (int i = 0; i < animalPairs; ++i) {
-        int w = i < spec.numKinds ? kinds[i] : kinds[rng.bounded((uint64_t)spec.numKinds)];
+        int w = -1;
+        if (i < spec.numKinds) {
+            w = kinds[i];
+        } else {
+            std::vector<int> avail;
+            for (int k2 = 0; k2 < spec.numKinds; ++k2)
+                if (pairCount[kinds[k2]] < 2) avail.push_back(kinds[k2]);
+            if (avail.empty()) break;  // 种类容量用尽（numKinds 设计已保证不发生）
+            w = avail[rng.bounded((uint64_t)avail.size())];
+        }
+        pairCount[w]++;
         deck.push_back(w);
         deck.push_back(w);
     }
@@ -559,7 +572,13 @@ void Game::startLevel(int level, uint32_t customSeed) {
             pile.pop_back();
         }
         while ((int)pile.size() < (int)slots.size()) {
-            int w = kinds[rng.bounded((uint64_t)spec.numKinds)];
+            // 补牌同样遵守每图标最多 2 对的上限
+            std::vector<int> avail;
+            for (int k2 = 0; k2 < spec.numKinds; ++k2)
+                if (pairCount[kinds[k2]] < 2) avail.push_back(kinds[k2]);
+            if (avail.empty()) break;
+            int w = avail[rng.bounded((uint64_t)avail.size())];
+            pairCount[w]++;
             pile.push_back(w);
             pile.push_back(w);
         }
