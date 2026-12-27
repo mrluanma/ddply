@@ -96,6 +96,7 @@ struct App {
     float pulse = 0;  // 自由运行秒表
     bool dirty = true;
     bool autoplay = false;
+    bool noAdvance = false;
     float autoplayTimer = 0;
 
     // 拖动状态：按压→超阈值锁轴→整块拖动→松手吸附
@@ -322,9 +323,13 @@ struct App {
             winLevel();
             return;
         }
-        // 死局判定
-        if (!game.hasMoves()) {
+        // 死局判定：无可消对且无任何能促成消除的拖动才算死局
+        // （拖动是原版核心机制，有点拖空间时不应触发重排）
+        Pos dp;
+        int ddr = 0, ddc = 0, dst = 0;
+        if (!game.hasMoves() && !findProductiveDrag(dp, ddr, ddc, dst)) {
             if (game.shuffleCount < game.maxShuffles) {
+                game.decayObstacles();  // 软锁保险：冰/藤衰减一级
                 game.shuffle();
                 phase = Phase::Shuffling;
                 shuffleT = 0;
@@ -336,6 +341,34 @@ struct App {
                 loseLevel();
             }
         }
+    }
+
+    // 暴力搜索能促成消除的拖动（无滑动规则下"死局"的正确定义必须含拖动）
+    bool findProductiveDrag(Pos& outPiece, int& outDr, int& outDc, int& outSteps) {
+        static const int kDirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int r = 1; r <= kRows; ++r)
+            for (int c = 1; c <= kCols; ++c) {
+                if (!game.board[r][c].isPiece()) continue;
+                for (auto& d : kDirs) {
+                    Game sim = game;
+                    DragInfo di = sim.computeDrag(r, c, d[0], d[1]);
+                    if (di.chain.empty()) continue;
+                    for (int st = -di.maxBwd; st <= di.maxFwd; ++st) {
+                        if (st == 0) continue;
+                        Game sim2 = sim;
+                        DragInfo di2 = di;
+                        Pos ea, eb;
+                        if (sim2.applyDrag(di2, st, &ea, &eb)) {
+                            outPiece = {r, c};
+                            outDr = d[0];
+                            outDc = d[1];
+                            outSteps = st;
+                            return true;
+                        }
+                    }
+                }
+            }
+        return false;
     }
 
     void winLevel() {
@@ -855,19 +888,53 @@ struct App {
             autoplayTimer += dt;
             if (autoplayTimer > 0.35f) {
                 autoplayTimer = 0;
-                Pos a, b;
-                if (game.findPair(a, b)) {
-                    doEliminate(a, b);
+                // 一步前瞻：无滑动规则下连通性稀缺，贪心乱点极易死局。
+                // 评估每个可消对消除后的剩余可选对数，选最多的（并列取先）。
+                std::vector<std::pair<Pos, Pos>> pairs;
+                game.findAllPairs(pairs);
+                Pos bestA{}, bestB{};
+                int bestScore = -1;
+                for (auto& pr : pairs) {
+                    Game sim = game;
+                    sim.eliminate(pr.first.r, pr.first.c, pr.second.r, pr.second.c, 0);
+                    int score = sim.countPairs(24);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestA = pr.first;
+                        bestB = pr.second;
+                    }
+                }
+                if (bestScore >= 0) {
+                    doEliminate(bestA, bestB);
                     dirty = true;
+                } else if (pairs.empty()) {
+                    // 无可消对——拖动促成（原版核心机制）
+                    Pos dp;
+                    int ddr = 0, ddc = 0, dst = 0;
+                    if (findProductiveDrag(dp, ddr, ddc, dst)) {
+                        dragInfo = game.computeDrag(dp.r, dp.c, ddr, ddc);
+                        Pos ra, rb;
+                        if (game.applyDrag(dragInfo, dst, &ra, &rb)) {
+                            doEliminate(ra, rb);
+                            dirty = true;
+                        }
+                    }
                 }
             }
         }
         // 胜利 modal 下自动点下一关
-        if (autoplay && modal == Modal::Win) {
+        if (autoplay && modal == Modal::Win && !noAdvance) {
             autoplayTimer += dt;
             if (autoplayTimer > 1.0f) {
                 autoplayTimer = 0;
                 startLevel(game.levelNum + 1);
+            }
+        }
+        if (autoplay && modal == Modal::Lose) {
+            autoplayTimer += dt;
+            if (autoplayTimer > 1.5f) {
+                autoplayTimer = 0;
+                startLevel(game.levelNum);  // 死局自动重开本关
             }
         }
 
@@ -974,6 +1041,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
     }
     if (const char* au = getenv("DDPLY_AUTO"); au && au[0] == '1') {
         app->autoplay = true;
+    }
+    if (const char* na = getenv("DDPLY_NOADVANCE"); na && na[0] == '1') {
+        app->noAdvance = true;
     }
 #endif
     SDL_Log("init: startLv=%d highest=%d", startLv, app->stats.highestLevel);

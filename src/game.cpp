@@ -364,6 +364,67 @@ bool Game::findPair(Pos& a, Pos& b) const {
     return false;
 }
 
+int Game::countPairs(int limit) const {
+    int n = 0;
+    for (int r1 = 1; r1 <= kRows; ++r1)
+        for (int c1 = 1; c1 <= kCols; ++c1) {
+            if (!board[r1][c1].isPiece()) continue;
+            for (int r2 = r1; r2 <= kRows; ++r2)
+                for (int c2 = 1; c2 <= kCols; ++c2) {
+                    if (r2 == r1 && c2 <= c1) continue;
+                    if (canEliminate(r1, c1, r2, c2) && ++n >= limit) return n;
+                }
+        }
+    return n;
+}
+
+void Game::findAllPairs(std::vector<std::pair<Pos, Pos>>& out, int limit) const {
+    for (int r1 = 1; r1 <= kRows && (int)out.size() < limit; ++r1)
+        for (int c1 = 1; c1 <= kCols; ++c1) {
+            if (!board[r1][c1].isPiece()) continue;
+            for (int r2 = r1; r2 <= kRows; ++r2)
+                for (int c2 = 1; c2 <= kCols; ++c2) {
+                    if (r2 == r1 && c2 <= c1) continue;
+                    if (canEliminate(r1, c1, r2, c2)) {
+                        out.push_back({{r1, c1}, {r2, c2}});
+                        if ((int)out.size() >= limit) return;
+                    }
+                }
+        }
+}
+
+// 洗牌/摆子的质量门槛：当前局面至少应有这么多可选对子。
+// 无滑动补位规则下连通性稀缺，只保证"存在一对"会频繁死局——
+// 用户实测每把都死局。门槛按剩余对数缩放，残局放宽。
+static int pairQualityThreshold(int pieces) {
+    int pairs = pieces / 2;
+    if (pairs >= 12) return 4;
+    if (pairs >= 6) return 3;
+    return 1;
+}
+
+void Game::decayObstacles() {
+    // 死局重排时的松动效果（软锁保险）：冰层受击降级、藤蔓解锁。
+    // 无滑动规则下冰层/藤蔓可能因邻子消完而永远无法解除，衰减保证局面必有进展。
+    for (int r = 1; r <= kRows; ++r)
+        for (int c = 1; c <= kCols; ++c) {
+            Cell& cell = board[r][c];
+            switch (cell.type) {
+                // 与受击递进一致：Ice1→Ice2→Ice3→碎裂
+                case CellType::Ice1: cell.type = CellType::Ice2; break;
+                case CellType::Ice2: cell.type = CellType::Ice3; break;
+                case CellType::Ice3:
+                    cell.type = CellType::Empty;
+                    cell.word = 0;
+                    break;
+                case CellType::Vine:
+                    cell.type = CellType::Normal;  // 藤蔓解除，棋子恢复可动
+                    break;
+                default: break;
+            }
+        }
+}
+
 void Game::shuffle() {
     // 收集可动棋子（Normal/Flip/Vine/Rocket 棋子）的 word，洗牌重填，直到有解
     for (int attempt = 0; attempt < 500; ++attempt) {
@@ -384,7 +445,9 @@ void Game::shuffle() {
         }
         for (size_t i = 0; i < slots.size(); ++i)
             board[slots[i].r][slots[i].c].word = words[i];
-        if (hasMoves()) {
+        // 质量门槛：前 350 次要求足够多可选对子，之后放宽到"有解即可"
+        int need = attempt < 350 ? pairQualityThreshold((int)slots.size()) : 1;
+        if (countPairs(need) >= need) {
             shuffleCount++;
             return;
         }
@@ -416,17 +479,18 @@ void Game::startLevel(int level, uint32_t customSeed) {
 
     const uint8_t(*grid)[kCols] = kLevelGrid[spec.layoutId];
 
-    // 统计可消格数（Normal/Flip/Pair/Rocket/Vine），棋子总数须为偶数
+    // 统计棋子槽位数（Normal/Flip/Vine/Pair——火箭格预填不占槽，冰/石等障碍不占槽）。
+    // 槽位必须为偶数才能严格配对；奇数时在填充阶段随机留空一格（防御异常掩码）。
     int fillable = 0;
     for (int r = 0; r < kRows; ++r)
         for (int c = 0; c < kCols; ++c) {
             uint8_t v = grid[r][c];
-            if (v == 1 || v == 2 || v == 3 || v == 9 || v == 11) fillable++;
+            if (v == 1 || v == 3 || v == 9 || v == 11) fillable++;
         }
-    fillable &= ~1;  // 偶数
+    int slotsEven = fillable & ~1;  // 偶数化
 
-    // 构建配对牌堆：每种动物 groups 对，总量铺满 fillable
-    int pairs = fillable / 2;
+    // 构建配对牌堆：每种动物 groups 对，总量严格匹配槽位偶数
+    int pairs = slotsEven / 2;
     std::vector<int> deck;  // 每个元素是一张牌（word），每种两两相邻后再洗牌位置
     // 火箭先行（word 9002 的对子）
     for (int i = 0; i < spec.rocketPairs; ++i) {
@@ -507,7 +571,9 @@ void Game::startLevel(int level, uint32_t customSeed) {
             int j = (int)rng.bounded((uint64_t)(i + 1));
             std::swap(slots[i], slots[j]);
         }
-        for (size_t i = 0; i < slots.size(); ++i) {
+        // 槽位比牌多时（掩码奇数槽）跳过最后一个槽留空；绝不越界读 pile
+        size_t fillN = std::min(slots.size(), pile.size());
+        for (size_t i = 0; i < fillN; ++i) {
             Pos p = slots[i];
             int w = pile[i];
             CellType t = (CellType)grid[p.r - 1][p.c - 1];
@@ -515,8 +581,13 @@ void Game::startLevel(int level, uint32_t customSeed) {
             if (w == kWordRocket) t = CellType::RocketCell;
             board[p.r][p.c] = {w, t};
         }
+        // 多余槽位留空（type 置 Empty 避免渲染垫子/参与逻辑）
+        for (size_t i = fillN; i < slots.size(); ++i)
+            board[slots[i].r][slots[i].c] = Cell{};
 
-        if (hasMoves()) break;
+        // 质量门槛与洗牌一致：前 350 次尝试要求多对可选，之后放宽
+        int need = attempt < 350 ? pairQualityThreshold((int)slots.size()) : 1;
+        if (countPairs(need) >= need) break;
     }
 
     // 统计棋子数

@@ -129,12 +129,31 @@ def main():
         rng = random.Random(lv * 31337)
         # 在普通格上撒障碍
         g = [row[:] for row in grid]
+        # 关键：冰/石头等占位障碍会从可配对池移除格子——转换总数必须为偶数，
+        # 否则 slots 变奇数，关卡数学上不可能通关（odd-pair 软锁，L88 实测死局根源）
+        total_obstacles = sum(cnt for _, cnt in obstacles_for(lv, rng))
+        parity_correction = 0
         for typ, cnt in obstacles_for(lv, rng):
             cells = [(r, c) for r in range(ROWS) for c in range(COLS) if g[r][c] == 1]
             rng.shuffle(cells)
-            # 障碍须偶数个（除石头/冰等占位障碍不需要配对——它们不占棋子位，随意）
+            # 藤蔓/翻转格仍是棋子位（含在 slots 中）不影响奇偶；
+            # 冰/石头占位障碍计数需保偶——最后一个类型调整凑偶
             for r, c in cells[:cnt]:
                 g[r][c] = typ
+        # 校验：普通+翻转+藤蔓+配对格（棋子位）必须为偶，否则撤掉一个冰/石头回普通
+        def piece_slots(grid):
+            return sum(1 for r in range(ROWS) for c in range(COLS) if grid[r][c] in (1, 3, 9, 11))
+        if piece_slots(g) % 2 == 1:
+            # 把一个占位障碍（冰/石头）退回普通格，恢复偶数
+            for r in range(ROWS):
+                done = False
+                for c in range(COLS):
+                    if g[r][c] in (4, 5, 6, 7, 8, 10):
+                        g[r][c] = 1
+                        done = True
+                        break
+                if done:
+                    break
         # 火箭格：L8 起每5关一对
         if lv >= 8 and lv % 5 == 0:
             cells = [(r, c) for r in range(ROWS) for c in range(COLS) if g[r][c] == 1]

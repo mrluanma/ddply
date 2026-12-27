@@ -138,9 +138,12 @@ public:
 
     // 找一对可消棋子（提示用）；无解返回 false
     bool findPair(Pos& a, Pos& b) const;
+    int countPairs(int limit = 999) const;  // 当前可消对数（提前到 limit 退出）
+    void findAllPairs(std::vector<std::pair<Pos, Pos>>& out, int limit = 64) const;
     bool hasMoves() const { Pos a, b; return findPair(a, b); }
     // 重排可动棋子直到有解（最多 500 次尝试）
     void shuffle();
+    void decayObstacles();  // 死局重排时冰/藤衰减一级
 
     bool cleared() const { return piecesLeft == 0; }
     float progress() const { return totalPieces ? 1.0f - (float)piecesLeft / totalPieces : 0.0f; }
