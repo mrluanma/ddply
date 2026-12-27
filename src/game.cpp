@@ -608,27 +608,16 @@ DragInfo Game::computeDrag(int r, int c, int dr, int dc) const {
     info.dc = dc;
     if (!board[r][c].isPiece() || !cellCanMove(r, c)) return info;
 
-    // 向正方向收集连续棋子
-    std::vector<Pos> fwd;
+    // 推箱规则（用户确认）：只有被拖棋子前方（拖动正方向）的连续棋子
+    // 跟随移动，后方的棋子不加入链——它们原地不动并成为后退的阻挡
+    info.grabbedIdx = 0;
+    info.chain.push_back({r, c});
     for (int k = 1;; ++k) {
         int nr = r + dr * k, nc = c + dc * k;
         if (nr < 1 || nr > kRows || nc < 1 || nc > kCols) break;
         if (!board[nr][nc].isPiece() || !cellCanMove(nr, nc)) break;
-        fwd.push_back({nr, nc});
+        info.chain.push_back({nr, nc});
     }
-    // 向反方向收集
-    std::vector<Pos> bwd;
-    for (int k = 1;; ++k) {
-        int nr = r - dr * k, nc = c - dc * k;
-        if (nr < 1 || nr > kRows || nc < 1 || nc > kCols) break;
-        if (!board[nr][nc].isPiece() || !cellCanMove(nr, nc)) break;
-        bwd.push_back({nr, nc});
-    }
-    // 链按逆方向→正方向排序（链首在 -dir 端）
-    for (auto it = bwd.rbegin(); it != bwd.rend(); ++it) info.chain.push_back(*it);
-    info.grabbedIdx = (int)info.chain.size();
-    info.chain.push_back({r, c});
-    for (const Pos& p : fwd) info.chain.push_back(p);
 
     // 可移动范围：从链两端向外数连续空格（原版 isValidPosition 只查矩形
     // 边界——空格不论成因皆可入，否则满盘开局时拖动机制完全锁死）
@@ -642,10 +631,9 @@ DragInfo Game::computeDrag(int r, int c, int dr, int dc) const {
         }
         return n;
     };
-    const Pos& head = info.chain.front();
     const Pos& tail = info.chain.back();
-    info.maxBwd = countEmpty(head.r, head.c, -dr, -dc);
     info.maxFwd = countEmpty(tail.r, tail.c, dr, dc);
+    info.maxBwd = countEmpty(r, c, -dr, -dc);  // 从被拖子向后数（链外空格）
     return info;
 }
 

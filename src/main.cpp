@@ -594,26 +594,6 @@ struct App {
             rr.fillConvex(star, 8, gold);
         }
 
-        // 消除连线
-        if (phase == Phase::Eliminating && hasElim && !lastElim.path.empty()) {
-            float alpha = animT < animDur * 0.7f ? 1.0f : 1.0f - (animT - animDur * 0.7f) / (animDur * 0.3f);
-            SDL_FColor lineCol = rgba(255, 225, 100, (int)(230 * alpha));
-            for (size_t i = 1; i < lastElim.path.size(); ++i) {
-                SDL_FPoint p0 = cellCenter(lastElim.path[i - 1].r, lastElim.path[i - 1].c);
-                SDL_FPoint p1 = cellCenter(lastElim.path[i].r, lastElim.path[i].c);
-                // 粗线：用法线偏移填多边形
-                float dx = p1.x - p0.x, dy = p1.y - p0.y;
-                float len = std::sqrt(dx * dx + dy * dy);
-                if (len < 1e-3f) continue;
-                float nx = -dy / len * cs * 0.09f, ny = dx / len * cs * 0.09f;
-                SDL_FPoint pts[4] = {{p0.x + nx, p0.y + ny}, {p1.x + nx, p1.y + ny},
-                                     {p1.x - nx, p1.y - ny}, {p0.x - nx, p0.y - ny}};
-                rr.fillConvex(pts, 4, lineCol);
-                rr.drawCircle(p1.x, p1.y, cs * 0.09f, lineCol);
-                rr.drawCircle(p0.x, p0.y, cs * 0.09f, lineCol);
-            }
-        }
-
         drawHUD();
 
         // 浮动文字
