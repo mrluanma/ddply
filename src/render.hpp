@@ -50,7 +50,8 @@ struct Layout {
 
     // Win/lose modal buttons (centred modal drawn over the board).
     SDL_FRect modalPanel{};
-    SDL_FRect modalBtnA{};  // primary (下一关 / 重试本关)
+    SDL_FRect modalBtnA{};
+    SDL_FRect modalBtnSingle{};  // primary (下一关 / 重试本关)
     SDL_FRect modalBtnB{};  // secondary (重玩本关)
     float modalTextPx = 18.0f;
 

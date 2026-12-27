@@ -175,9 +175,14 @@ struct App {
     }
 
     void syncWindow() {
+        // 逻辑坐标 = 点数（像素/缩放比），STRETCH 让 SDL 统一放大到像素空间。
+        // 之前用 DISABLED 导致 Retina 上内容只占左上角 1/4（点数布局画进像素空间）。
         int w = 0, h = 0;
         SDL_GetWindowSizeInPixels(window, &w, &h);
-        SDL_SetRenderLogicalPresentation(sdl, w, h, SDL_LOGICAL_PRESENTATION_DISABLED);
+        float scale = SDL_GetWindowDisplayScale(window);
+        if (scale < 1) scale = 1;
+        SDL_SetRenderLogicalPresentation(sdl, (int)(w / scale), (int)(h / scale),
+                                         SDL_LOGICAL_PRESENTATION_STRETCH);
         refreshLayout();
     }
 
@@ -648,29 +653,37 @@ struct App {
         float px = L.modalTextPx;
         if (modal == Modal::Tutorial) {
             const char* title2 = "玩法说明";
-            rr.drawText(cx - rr.textWidth(px * 1.4f, title2) / 2, L.modalPanel.y + px * 1.0f, px * 1.4f,
+            rr.drawText(cx - rr.textWidth(px * 1.5f, title2) / 2, L.modalPanel.y + px * 1.2f, px * 1.5f,
                         rgba(60, 90, 60), title2);
+            // 分段排版：\n 换行，空行做段落间距
             const char* rules =
-                "点击两个相同的动物，\n"
-                "它们之间能用不超过两次拐弯的\n"
-                "折线连通即可消除。\n"
+                "点击两个相同的图案，\n"
+                "折线不超过两次拐弯即可消除。\n"
                 "\n"
-                "清空全部动物即可过关！\n"
+                "按住图案可以整行整列拖动，\n"
+                "能配对就直接消除，否则归位。\n"
+                "\n"
+                "清空全部图案即可过关！\n"
                 "冰层要在旁边消除来击破，\n"
-                "火箭配对会炸掉更多动物。";
-            float ty = L.modalPanel.y + px * 2.8f;
+                "火箭配对会炸掉更多图案。";
+            float ty = L.modalPanel.y + px * 3.2f;
+            float lineH = px * 1.45f;
+            float paraGap = px * 0.9f;
             char line[128];
             const char* p = rules;
             while (*p) {
                 const char* nl = strchr(p, '\n');
                 int len = nl ? (int)(nl - p) : (int)strlen(p);
                 snprintf(line, sizeof line, "%.*s", len, p);
-                if (len > 0)
-                    rr.drawText(cx - rr.textWidth(px * 0.85f, line) / 2, ty, px * 0.85f, rgba(80, 100, 80), line);
-                ty += px * 1.15f;
+                if (len > 0) {
+                    rr.drawText(cx - rr.textWidth(px * 0.88f, line) / 2, ty, px * 0.88f, rgba(80, 100, 80), line);
+                    ty += lineH;
+                } else {
+                    ty += paraGap;
+                }
                 p = nl ? nl + 1 : p + strlen(p);
             }
-            drawButton(L.modalBtnA, "知道了", true);
+            drawButton(L.modalBtnSingle, "知道了", true);
             return;
         }
         const char* title = modal == Modal::Win ? "过关啦!" : "死局了…";
@@ -692,8 +705,11 @@ struct App {
 
     void click(float x, float y) {
         if (modal != Modal::None) {
-            if (inRect(x, y, layout.modalBtnA)) {
-                if (modal == Modal::Tutorial) { modal = Modal::None; return; }
+            if (modal == Modal::Tutorial && inRect(x, y, layout.modalBtnSingle)) {
+                modal = Modal::None;
+                return;
+            }
+            if (modal != Modal::Tutorial && inRect(x, y, layout.modalBtnA)) {
                 if (modal == Modal::Win) startLevel(game.levelNum + 1);
                 else startLevel(game.levelNum);
                 return;
@@ -957,6 +973,15 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
     });
     if (urlLv > 0) startLv = urlLv;
     if (EM_ASM_INT({ return new URLSearchParams(window.location.search).get('auto') ? 1 : 0; })) {
+        app->autoplay = true;
+    }
+#else
+    // native 调试入口：DDPLY_LEVEL=N 跳关，DDPLY_AUTO=1 自动游玩
+    if (const char* lv = getenv("DDPLY_LEVEL")) {
+        int n = atoi(lv);
+        if (n > 0) startLv = n;
+    }
+    if (const char* au = getenv("DDPLY_AUTO"); au && au[0] == '1') {
         app->autoplay = true;
     }
 #endif

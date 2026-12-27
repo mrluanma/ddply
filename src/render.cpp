@@ -189,16 +189,18 @@ static void layoutButtons(Layout& L, float x, float y, float w, float h, float g
 }
 
 static void layoutModal(Layout& L, float w, float h) {
-    float pw = std::min(w * 0.72f, h * 0.94f);
-    float ph = std::min(h * 0.62f, pw * 0.9f);
+    float pw = std::min(w * 0.80f, h * 0.94f);
+    float ph = std::min(h * 0.68f, pw * 1.25f);
     L.modalPanel = SDL_FRect{(w - pw) * 0.5f, (h - ph) * 0.5f, pw, ph};
-    L.modalTextPx = std::clamp(pw * 0.055f, 12.0f, 30.0f);
-    float bh = std::max(30.0f, ph * 0.14f);
-    float bw = std::min(pw * 0.40f, bh * 4.6f);
+    L.modalTextPx = std::clamp(pw * 0.058f, 12.0f, 30.0f);
+    float bh = std::max(34.0f, ph * 0.13f);
+    float bw = std::min(pw * 0.42f, bh * 4.6f);
     float gap = pw * 0.06f;
-    float by = L.modalPanel.y + ph - ph * 0.10f - bh;
+    float by = L.modalPanel.y + ph - ph * 0.09f - bh;
+    // A/B 为双按钮居中排列；modalBtnSingle 为单按钮居中（玩法说明用）
     L.modalBtnA = SDL_FRect{L.modalPanel.x + (pw - 2 * bw - gap) * 0.5f, by, bw, bh};
     L.modalBtnB = SDL_FRect{L.modalBtnA.x + bw + gap, by, bw, bh};
+    L.modalBtnSingle = SDL_FRect{L.modalPanel.x + (pw - bw) * 0.5f, by, bw, bh};
 }
 
 static void layoutTutorial(Layout& L, float w, float h) {
@@ -384,6 +386,7 @@ static void offsetLayout(Layout& L, float dx, float dy) {
     sh(L.modalPanel);
     sh(L.modalBtnA);
     sh(L.modalBtnB);
+    sh(L.modalBtnSingle);
     sh(L.versionAnchor);
 }
 
