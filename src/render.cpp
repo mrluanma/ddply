@@ -105,17 +105,26 @@ public:
             capBaked_ = 0.80f * asc * sc;
         }
 
-        // ASCII（数字/标点/拉丁）逐字形对齐 CJK 视觉中心：同基线下 ASCII
-        // 底部不下探（汉字下探），视觉中心偏高；UI 以中文为主、ASCII 多为
-        // 数字与标点（3/3、+30g、50%），逐字形居中比基线对齐更协调。
+        // 数字语境字符（0-9 / % + -）逐字形对齐 CJK 视觉中心：同基线下数字
+        // 底部不下探（汉字下探），视觉中心偏高；3/3、+30g、50% 随汉字居中。
+        // 句读标点（. , ! ? 等）保持基线对齐——居中会让它们浮起来。
         {
             int ax0 = 0, ay0 = 0, ax1 = 0, ay1 = 0;
             if (stbtt_GetCodepointBox(&info, 0x56FD, &ax0, &ay0, &ax1, &ay1)) {
                 float cjkC = (ay0 + ay1) * 0.5f;
-                for (int cp = 33; cp < 127; ++cp) {
+                auto center = [&](int cp) {
                     int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
                     if (stbtt_GetCodepointBox(&info, cp, &bx0, &by0, &bx1, &by1) && by1 != by0)
-                        asciiDropBaked_[cp] = ((by0 + by1) * 0.5f - cjkC) * sc;
+                        dropBaked_[cp] = ((by0 + by1) * 0.5f - cjkC) * sc;
+                };
+                for (int cp = '0'; cp <= '9'; ++cp) center(cp);
+                for (int cp : {'/', '%', '+', '-'}) center(cp);
+                // 全角低标点。，、：该字体字盒悬在行间中部，违反中文排版
+                // （应贴基线）。把墨迹底缘（yMin）拉到基线略下。
+                for (int cp : {0x3001, 0x3002, 0xFF0C}) {
+                    int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+                    if (stbtt_GetCodepointBox(&info, cp, &bx0, &by0, &bx1, &by1) && by1 != by0)
+                        dropBaked_[cp] = (by0 - (-10)) * sc;
                 }
             }
         }
@@ -175,7 +184,7 @@ public:
             stbtt_GetPackedQuad(packed_.data(), atlasW_, atlasH_, it->second, &cx, &cy, &q, 0);
             SDL_FRect src{q.s0 * atlasW_, q.t0 * atlasH_, (q.s1 - q.s0) * atlasW_,
                           (q.t1 - q.t0) * atlasH_};
-            float drop = (cp < 128) ? asciiDropBaked_[cp] : 0.0f;
+            float drop = (cp < 0x10000) ? dropBaked_[cp] : 0.0f;
             SDL_FRect dst{x + q.x0 * scale, y + (q.y0 + drop) * scale, (q.x1 - q.x0) * scale,
                           (q.y1 - q.y0) * scale};
             SDL_RenderTexture(r_, atlas_, &src, &dst);
@@ -187,7 +196,7 @@ private:
     SDL_Texture* atlas_ = nullptr;
     float bakePx_ = 40.0f;
     float capBaked_ = 0;
-    float asciiDropBaked_[128] = {};
+    float dropBaked_[0x10000] = {};
     int atlasW_ = 0, atlasH_ = 0;
     std::vector<stbtt_packedchar> packed_;
     std::unordered_map<uint32_t, int> index_;

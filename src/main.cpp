@@ -268,7 +268,7 @@ struct App {
         audio.play(Sfx::Special);  // compose.mp3
         // 原版：5 秒内连续消除，第 3 次起出夸奖特效（eliminateCount-2>=0）
         if (game.comboCount >= 2) {
-            static const char* kCombo[] = {"好!", "漂亮!", "酷!", "太棒了!", "不可思议!"};
+            static const char* kCombo[] = {"好！", "漂亮！", "酷！", "太棒了！", "不可思议！"};
             int idx = std::min((int)(sizeof(kCombo) / sizeof(kCombo[0])) - 1, game.comboCount - 2);
             SDL_FPoint p = cellCenter(b.r, b.c);
             addText(p.x, p.y - 30, kCombo[idx], rgba(255, 220, 100), 1.0f);
@@ -340,7 +340,7 @@ struct App {
                 shuffleT = 0;
                 audio.play(Sfx::Shuffle);
                 addText(layout.boardRect.x + layout.boardRect.w / 2,
-                        layout.boardRect.y + layout.boardRect.h / 2, "无可消组合，自动重排!",
+                        layout.boardRect.y + layout.boardRect.h / 2, "无可消组合，自动重排！",
                         rgba(255, 235, 160), 1.4f);
             } else {
                 loseLevel();
@@ -730,7 +730,7 @@ struct App {
             drawButton(L.modalBtnSingle, "知道了", true);
             return;
         }
-        const char* title = modal == Modal::Win ? "过关啦!" : "死局了…";
+        const char* title = modal == Modal::Win ? "过关啦！" : "死局了…";
         rr.drawText(cx - rr.textWidth(px * 1.6f, title) / 2, L.modalPanel.y + px * 1.2f, px * 1.6f,
                     rgba(60, 90, 60), title);
 
