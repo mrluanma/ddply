@@ -105,6 +105,17 @@ public:
             capBaked_ = 0.80f * asc * sc;
         }
 
+        // 数字中心对齐 CJK 中心：同基线下数字底部不下探（汉字下探），
+        // 视觉中心偏高；量出二者中心差作为数字的额外下沉量。
+        {
+            int ax0 = 0, ay0 = 0, ax1 = 0, ay1 = 0, bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+            if (stbtt_GetCodepointBox(&info, 0x56FD, &ax0, &ay0, &ax1, &ay1) &&
+                stbtt_GetCodepointBox(&info, '0', &bx0, &by0, &bx1, &by1)) {
+                float cjkC = (ay0 + ay1) * 0.5f, digC = (by0 + by1) * 0.5f;
+                digitDropBaked_ = (digC - cjkC) * sc;
+            }
+        }
+
         std::vector<unsigned char> rgbaBuf((size_t)atlasW_ * atlasH_ * 4);
         for (size_t i = 0; i < (size_t)atlasW_ * atlasH_; ++i) {
             rgbaBuf[i * 4 + 0] = 255;
@@ -160,7 +171,8 @@ public:
             stbtt_GetPackedQuad(packed_.data(), atlasW_, atlasH_, it->second, &cx, &cy, &q, 0);
             SDL_FRect src{q.s0 * atlasW_, q.t0 * atlasH_, (q.s1 - q.s0) * atlasW_,
                           (q.t1 - q.t0) * atlasH_};
-            SDL_FRect dst{x + q.x0 * scale, y + q.y0 * scale, (q.x1 - q.x0) * scale,
+            float drop = (cp >= '0' && cp <= '9') ? digitDropBaked_ : 0.0f;
+            SDL_FRect dst{x + q.x0 * scale, y + (q.y0 + drop) * scale, (q.x1 - q.x0) * scale,
                           (q.y1 - q.y0) * scale};
             SDL_RenderTexture(r_, atlas_, &src, &dst);
         }
@@ -171,6 +183,7 @@ private:
     SDL_Texture* atlas_ = nullptr;
     float bakePx_ = 40.0f;
     float capBaked_ = 0;
+    float digitDropBaked_ = 0;
     int atlasW_ = 0, atlasH_ = 0;
     std::vector<stbtt_packedchar> packed_;
     std::unordered_map<uint32_t, int> index_;
