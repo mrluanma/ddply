@@ -6,3 +6,6 @@ node_modules/
 *.o
 *.dSYM/
 .DS_Store
+# 录屏产物不入库（二进制视频膨胀仓库）
+recordings/
+*.mp4

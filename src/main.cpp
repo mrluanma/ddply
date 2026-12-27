@@ -104,6 +104,16 @@ struct App {
     bool syncFired = false;
     float syncFlash = 0;
 
+    // 引擎直出录制（DDPLY_VIDEO=out.mp4）：固定 dt=1/30 步进，每帧回读
+    // 像素写入 ffmpeg 管道；音频离线混音（DDPLY_AUDIO_OFFLINE+DDPLY_AUDIO_WAV）
+    // 与视频共用游戏时钟——天然逐帧对齐，不受机器负载影响。
+    bool renderMode = false;
+    std::string videoOut;
+    FILE* videoPipe = nullptr;
+    long frameCount = 0;
+    long winFrame = -1;
+    long endFrame = -1;
+
     // 拖动状态：按压→超阈值锁轴→整块拖动→松手吸附
     bool pressOnPiece = false;
     Pos pressCell{};
@@ -880,7 +890,9 @@ struct App {
         uint64_t now = SDL_GetTicks();
         float dt = (now - lastTick) / 1000.0f;
         lastTick = now;
+        if (renderMode) dt = 1.0f / 30.0f;  // 离线渲染：固定步进
         pulse += dt;
+        if (renderMode) dirty = true;  // 帧流必须连续
 
         if (hintTimer > 0) hintTimer -= dt;
 
@@ -1012,7 +1024,60 @@ struct App {
             draw();
             dirty = false;
         }
+
+#ifndef __EMSCRIPTEN__
+        if (renderMode) captureFrame();
+#endif
     }
+
+#ifndef __EMSCRIPTEN__
+    // 引擎直出：回读帧写 ffmpeg 管道 + 离线混音 1/30s + 终止判定
+    void captureFrame() {
+        frameCount++;
+        // 终止：过关弹窗定格 4.5s 后收尾；300s 兜底
+        if (modal == Modal::Win && winFrame < 0) winFrame = frameCount;
+        if (winFrame > 0 && endFrame < 0) endFrame = winFrame + (long)(4.5 * 30);
+        if (frameCount > 300 * 30 && endFrame < 0) endFrame = frameCount;
+
+        if (!videoPipe) {
+            int w = 0, h = 0;
+            SDL_GetRenderOutputSize(sdl, &w, &h);
+            char cmd[1024];
+            std::snprintf(cmd, sizeof(cmd),
+                          "ffmpeg -y -v error -f rawvideo -pix_fmt rgba -s %dx%d -r 30 -i pipe:0"
+                          " -an -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p '%s'",
+                          w, h, videoOut.c_str());
+            videoPipe = popen(cmd, "w");
+            if (!videoPipe) SDL_Log("video: popen ffmpeg failed");
+        }
+        if (videoPipe) {
+            if (SDL_Surface* surf = SDL_RenderReadPixels(sdl, nullptr)) {
+                SDL_Surface* conv = surf;
+                if (surf->format != SDL_PIXELFORMAT_RGBA32) {
+                    conv = SDL_ConvertSurface(surf, SDL_PIXELFORMAT_RGBA32);
+                    SDL_DestroySurface(surf);
+                }
+                if (conv) {
+                    for (int y = 0; y < conv->h; ++y)
+                        fwrite((char*)conv->pixels + y * conv->pitch, 1, conv->w * 4, videoPipe);
+                    SDL_DestroySurface(conv);
+                }
+            }
+        }
+        audio.renderOffline(44100 / 30);
+
+        if (endFrame > 0 && frameCount >= endFrame) {
+            if (videoPipe) {
+                pclose(videoPipe);
+                videoPipe = nullptr;
+            }
+            SDL_Log("video: done, %ld frames", frameCount);
+            SDL_Event quit{};
+            quit.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&quit);
+        }
+    }
+#endif
 };
 
 }  // namespace
@@ -1078,6 +1143,11 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
     }
     if (const char* na = getenv("DDPLY_NOADVANCE"); na && na[0] == '1') {
         app->noAdvance = true;
+    }
+    if (const char* vo = getenv("DDPLY_VIDEO"); vo && vo[0]) {
+        app->renderMode = true;
+        app->videoOut = vo;
+        app->noAdvance = true;  // 过关定格，由 captureFrame 计时收尾
     }
 #endif
     SDL_Log("init: startLv=%d highest=%d", startLv, app->stats.highestLevel);

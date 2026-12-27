@@ -239,21 +239,28 @@ bool Audio::init() {
         clips_[static_cast<int>(Sfx::Lose)] = v.empty() ? makeLose(kRate) : v;
     }
 
+    if (SDL_getenv("DDPLY_AUDIO_OFFLINE")) {
+        offline_ = true;
+    }
     SDL_AudioSpec spec{};
     spec.freq = kRate;
     spec.format = SDL_AUDIO_F32;
     spec.channels = 2;
-    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, this);
-    if (!stream_) {
-        SDL_Log("audio: %s", SDL_GetError());
-        return false;
+    if (!offline_) {
+        stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, this);
+        if (!stream_) {
+            SDL_Log("audio: %s", SDL_GetError());
+            return false;
+        }
     }
     // Until a stream has held data, SDL's requests leave out the resampler's
     // lookahead, so the first sound would come up a few frames short (an
     // audible tick). A little silence up front avoids that.
-    float primer[16] = {};
-    SDL_PutAudioStreamData(stream_, primer, sizeof(primer));
-    SDL_ResumeAudioStreamDevice(stream_);
+    if (stream_) {
+        float primer[16] = {};
+        SDL_PutAudioStreamData(stream_, primer, sizeof(primer));
+        SDL_ResumeAudioStreamDevice(stream_);
+    }
 
     if (const char* wavPath = SDL_getenv("DDPLY_AUDIO_WAV")) {
         wavTap_ = fopen(wavPath, "wb");
@@ -280,15 +287,47 @@ void Audio::shutdown() {
 }
 
 void Audio::play(Sfx s) {
-    if (muted_ || !stream_) return;
-    SDL_LockAudioStream(stream_);
+    if (muted_) return;
+    if (!stream_ && !offline_) return;
+    if (stream_) SDL_LockAudioStream(stream_);
     voices_.push_back(Voice{&clips_[static_cast<int>(s)], 0});
-    SDL_UnlockAudioStream(stream_);
+    if (stream_) SDL_UnlockAudioStream(stream_);
+}
+
+// 离线混音：与 feed() 同一逻辑，但由主循环按游戏时钟调用，帧数精确。
+void Audio::renderOffline(int frames) {
+    if (!offline_ || !wavTap_ || frames <= 0) return;
+    std::vector<float>& out = mix_;
+    out.assign(static_cast<size_t>(frames) * 2, 0.0f);
+    for (auto& v : voices_) {
+        int avail = static_cast<int>(v.buf->size() - v.pos);
+        int n = std::min(frames, avail);
+        for (int i = 0; i < n; ++i) {
+            float sample = (*v.buf)[v.pos + i];
+            out[i * 2 + 0] += sample;
+            out[i * 2 + 1] += sample;
+        }
+        v.pos += n;
+    }
+    if (bgmOn_ && !muted_ && !bgmBuf_.empty()) {
+        const std::vector<float>& b = bgmBuf_;
+        for (int i = 0; i < frames; ++i) {
+            float sample = b[bgmPos_];
+            out[i * 2 + 0] += sample;
+            out[i * 2 + 1] += sample;
+            bgmPos_ = (bgmPos_ + 1) % b.size();
+        }
+    }
+    for (float& x : out) x = std::tanh(x);
+    voices_.erase(std::remove_if(voices_.begin(), voices_.end(),
+                                 [](const Voice& v) { return v.pos >= v.buf->size(); }),
+                  voices_.end());
+    fwrite(out.data(), sizeof(float), out.size(), wavTap_);
 }
 
 void Audio::playTone(float freq, float dur) {
-    if (muted_ || !stream_) return;
-    SDL_LockAudioStream(stream_);
+    if (muted_ || (!stream_ && !offline_)) return;
+    if (stream_) SDL_LockAudioStream(stream_);
     int n = static_cast<int>(kRate * dur);
     toneBuf_.assign(static_cast<size_t>(n), 0.0f);
     for (int i = 0; i < n; ++i) {
@@ -297,7 +336,7 @@ void Audio::playTone(float freq, float dur) {
         toneBuf_[i] = 0.9f * env * SDL_sinf(2.0f * SDL_PI_F * freq * t);
     }
     voices_.push_back(Voice{&toneBuf_, 0});
-    SDL_UnlockAudioStream(stream_);
+    if (stream_) SDL_UnlockAudioStream(stream_);
 }
 
 void Audio::setMuted(bool m) {

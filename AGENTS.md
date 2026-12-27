@@ -79,23 +79,22 @@ Page.navigate + Input.dispatchMouseEvent + Page.captureScreenshot。
 修改关卡生成/障碍逻辑后必须跑仿真验证（无头引擎仿真，参考 /tmp/simmulti.cpp 模式：
 g++ -std=c++20 -O2 -Isrc sim.cpp src/game.cpp，lookahead+drag autoplay 应当 5/5 通关）。
 
-## native 录屏
+## native 录屏（引擎直出）
 
-`screencapture -V <秒> -l<windowid> out.mov` 可录单窗口视频（60fps）。
-**必须让 -V 自然到期**——pkill/SIGTERM 会丢失未收尾的文件。
-窗口 id 用 pyobjc CGWindowListCopyWindowInfo 查（owner 名 = 对对碰乐园）。
+`DDPLY_VIDEO=out.mp4` 开启离线渲染：固定 dt=1/30 步进，每帧回读像素写
+ffmpeg 管道（x264 实时编码）；`DDPLY_AUDIO_OFFLINE=1 DDPLY_AUDIO_WAV=out.raw`
+让混音器按游戏时钟逐帧产出 1470 采样/帧——**音视频共用游戏时钟，天然逐帧
+对齐**，不受机器负载影响。过关弹窗定格 4.5s 后自动收尾退出。
 
-### 带音频录制（打板同步法）
+```sh
+DDPLY_LEVEL=88 DDPLY_AUTO=1 DDPLY_VIDEO=/tmp/v.mp4 \
+  DDPLY_AUDIO_OFFLINE=1 DDPLY_AUDIO_WAV=/tmp/a.raw \
+  build/ddply.app/Contents/MacOS/ddply &
+# 自动跑完退出后混流：
+ffmpeg -i /tmp/v.mp4 -f f32le -ar 44100 -ac 2 -i /tmp/a.raw \
+  -vf scale=640:-2 -c:v libx264 -crf 20 -c:a aac out.mp4
+```
 
-screencapture 拿不到系统音频（-G 只有麦克风），改用混音器分流：
-
-1. 启动：`DDPLY_LEVEL=88 DDPLY_AUTO=1 DDPLY_SYNC=1 DDPLY_NOADVANCE=1 \
-   DDPLY_AUDIO_WAV=/tmp/audio.raw build/ddply.app/Contents/MacOS/ddply`
-   - `DDPLY_AUDIO_WAV`：feed() 混音输出实时写原始 f32le stereo 44.1kHz
-   - `DDPLY_SYNC`：t=3s 全屏白闪 3 帧 + 1kHz 纯音 0.35s（打板），
-     且 autoplay 延迟到 t=6s 开始（视频可从整盘未动干净开场）
-   - `DDPLY_NOADVANCE`：过关后定格在弹窗，不自动进下一关
-2. 游戏启动 ~1s 后开始 `screencapture -V`（白闪必须落在录制窗口内）
-3. 后期对齐：视频中找白闪帧时刻、音频中用 1kHz 外差（乘 e^-i2π1000t 后
-   滑动平均）找 beep onset，偏移 = 视频闪帧时刻 − 音频 beep 时刻；
-   按偏移对齐后裁剪混流。参考脚本在 git 历史 /tmp/postproc.py 模式。
+画面为纯游戏内容（无窗口装饰）。产物不入库（.gitignore: recordings/、*.mp4）。
+另：`DDPLY_SYNC=1` 打板同步（白闪+1kHz）是为 screencapture 时代设计的，
+直出模式不需要。

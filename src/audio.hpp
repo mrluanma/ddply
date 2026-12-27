@@ -34,6 +34,11 @@ public:
     // 打板同步纯音（录屏对齐用）：frequency Hz, duration 秒
     void playTone(float freq, float dur);
 
+    // 离线渲染（DDPLY_AUDIO_OFFLINE）：不开音频设备，混音由主循环按游戏
+    // 时钟逐帧驱动，写入 DDPLY_AUDIO_WAV——音视频天然逐帧对齐。
+    void renderOffline(int frames);
+    bool offline() const { return offline_; }
+
     void setMuted(bool m);  // muting also cuts off anything playing
     bool muted() const { return muted_; }
 
@@ -60,5 +65,6 @@ private:
 
     // 录屏用：混音结果实时分流到原始 f32le 文件（DDPLY_AUDIO_WAV 指定路径）
     FILE* wavTap_ = nullptr;
+    bool offline_ = false;
     std::vector<float> toneBuf_;  // playTone 的持久缓冲
 };
