@@ -268,7 +268,7 @@ static Layout layoutCore(float w, float h, int goalCount) {
         float availH = h - 2 * margin;
         // 8 列 x 14 行的竖长棋盘：以高度为主导
         float pitch = std::min(availW / (float)kCols, availH / (float)kRows);
-        L.cellGap = pitch * 0.06f;
+        L.cellGap = pitch * 0.03f;
         L.cellSize = pitch - L.cellGap;
         float boardW = pitch * kCols, boardH = pitch * kRows;
         L.boardRect = SDL_FRect{2 * margin + hudW + (availW - boardW) * 0.5f,
@@ -327,7 +327,7 @@ static Layout layoutCore(float w, float h, int goalCount) {
         float availH = h - y - margin - btnH - gap;
         float availW = w - 2 * std::min(margin, 6.0f);  // 棋盘近乎边缘到边缘（视频风格）
         float pitch = std::min(availW / (float)kCols, availH / (float)kRows);
-        L.cellGap = pitch * 0.06f;
+        L.cellGap = pitch * 0.03f;
         L.cellSize = pitch - L.cellGap;
         float boardW = pitch * kCols, boardH = pitch * kRows;
         L.boardRect = SDL_FRect{(w - boardW) * 0.5f,
@@ -619,11 +619,10 @@ void Renderer::drawObstacleSprite(int slot, SDL_FRect rc, float alpha) {
 }
 
 void Renderer::drawTilePad(SDL_FRect rc, float alpha) {
-    SDL_FRect shadow{rc.x, rc.y + rc.h * 0.045f, rc.w, rc.h};
-    fillRoundedRect(shadow, rc.w * 0.22f, rgba(60, 40, 20, (int)(90 * alpha)));
-    fillRoundedRect(rc, rc.w * 0.22f, rgba(226, 238, 196, (int)(255 * alpha)));  // 视频版浅绿米色瓷砖
-    SDL_FRect gloss{rc.x + rc.w * 0.10f, rc.y + rc.h * 0.06f, rc.w * 0.80f, rc.h * 0.30f};
-    fillRoundedRect(gloss, gloss.h * 0.5f, rgba(255, 255, 255, (int)(70 * alpha)));
+    // 视频原版结构：深绿斜面底边 + 平坦浅绿米色面，无高光无投影
+    fillRoundedRect(rc, rc.w * 0.18f, rgba(40, 104, 42, (int)(255 * alpha)));
+    SDL_FRect face{rc.x + rc.w * 0.02f, rc.y + rc.h * 0.02f, rc.w * 0.96f, rc.h * 0.88f};
+    fillRoundedRect(face, rc.w * 0.15f, rgba(223, 237, 189, (int)(255 * alpha)));
 }
 
 // 障碍物的程序化覆盖视觉：石头/木头/磁铁/藤蔓/翻转/火箭
@@ -737,7 +736,7 @@ void Renderer::drawCell(SDL_FRect rc, const Cell& cell, int selected, float alph
         if (slot >= 0) drawObstacleSprite(slot, rc, alpha);
     } else if (cell.word > 0) {
         // 动物/物品棋子：word → 贴图（按关卡偏移轮换图标集）
-        SDL_FRect box{rc.x + rc.w * 0.06f, rc.y + rc.h * 0.06f, rc.w * 0.88f, rc.h * 0.88f};
+        SDL_FRect box{rc.x + rc.w * 0.02f, rc.y + rc.h * 0.02f, rc.w * 0.96f, rc.h * 0.92f};
         drawPieceSprite((cell.word - 1 + iconOffset) % 40, box, pieceScale, alpha, pieceAngle);
         // 藤蔓覆盖
         if (cell.type == CellType::Vine) drawObstacleSprite(6, rc, alpha * 0.85f);
