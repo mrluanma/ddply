@@ -31,6 +31,9 @@ public:
 
     void play(Sfx s);
 
+    // 打板同步纯音（录屏对齐用）：frequency Hz, duration 秒
+    void playTone(float freq, float dur);
+
     void setMuted(bool m);  // muting also cuts off anything playing
     bool muted() const { return muted_; }
 
@@ -54,4 +57,8 @@ private:
     std::vector<float> bgmBuf_;  // decoded looping background music
     size_t bgmPos_ = 0;
     bool bgmOn_ = false;
+
+    // 录屏用：混音结果实时分流到原始 f32le 文件（DDPLY_AUDIO_WAV 指定路径）
+    FILE* wavTap_ = nullptr;
+    std::vector<float> toneBuf_;  // playTone 的持久缓冲
 };

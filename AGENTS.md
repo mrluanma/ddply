@@ -84,3 +84,18 @@ g++ -std=c++20 -O2 -Isrc sim.cpp src/game.cpp，lookahead+drag autoplay 应当 5
 `screencapture -V <秒> -l<windowid> out.mov` 可录单窗口视频（60fps）。
 **必须让 -V 自然到期**——pkill/SIGTERM 会丢失未收尾的文件。
 窗口 id 用 pyobjc CGWindowListCopyWindowInfo 查（owner 名 = 对对碰乐园）。
+
+### 带音频录制（打板同步法）
+
+screencapture 拿不到系统音频（-G 只有麦克风），改用混音器分流：
+
+1. 启动：`DDPLY_LEVEL=88 DDPLY_AUTO=1 DDPLY_SYNC=1 DDPLY_NOADVANCE=1 \
+   DDPLY_AUDIO_WAV=/tmp/audio.raw build/ddply.app/Contents/MacOS/ddply`
+   - `DDPLY_AUDIO_WAV`：feed() 混音输出实时写原始 f32le stereo 44.1kHz
+   - `DDPLY_SYNC`：t=3s 全屏白闪 3 帧 + 1kHz 纯音 0.35s（打板），
+     且 autoplay 延迟到 t=6s 开始（视频可从整盘未动干净开场）
+   - `DDPLY_NOADVANCE`：过关后定格在弹窗，不自动进下一关
+2. 游戏启动 ~1s 后开始 `screencapture -V`（白闪必须落在录制窗口内）
+3. 后期对齐：视频中找白闪帧时刻、音频中用 1kHz 外差（乘 e^-i2π1000t 后
+   滑动平均）找 beep onset，偏移 = 视频闪帧时刻 − 音频 beep 时刻；
+   按偏移对齐后裁剪混流。参考脚本在 git 历史 /tmp/postproc.py 模式。

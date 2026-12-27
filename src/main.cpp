@@ -99,6 +99,11 @@ struct App {
     bool noAdvance = false;
     float autoplayTimer = 0;
 
+    // 录屏打板同步（DDPLY_SYNC=1）：t=3s 白闪 + 1kHz 纯音，用于后期对齐音视频
+    bool syncMode = false;
+    bool syncFired = false;
+    float syncFlash = 0;
+
     // 拖动状态：按压→超阈值锁轴→整块拖动→松手吸附
     bool pressOnPiece = false;
     Pos pressCell{};
@@ -583,6 +588,12 @@ struct App {
         }
 
         if (modal != Modal::None) drawModal();
+        if (syncFlash > 0) {
+            SDL_SetRenderDrawBlendMode(sdl, SDL_BLENDMODE_NONE);
+            SDL_SetRenderDrawColor(sdl, 255, 255, 255, 255);
+            SDL_FRect full{0, 0, 4000, 4000};
+            SDL_RenderFillRect(sdl, &full);
+        }
         SDL_RenderPresent(sdl);
     }
 
@@ -873,6 +884,16 @@ struct App {
 
         if (hintTimer > 0) hintTimer -= dt;
 
+        if (syncMode && !syncFired && pulse >= 3.0f) {
+            syncFired = true;
+            syncFlash = 0.18f;
+            audio.playTone(1000.0f, 0.35f);
+        }
+        if (syncFlash > 0) {
+            syncFlash -= dt;
+            dirty = true;
+        }
+
         if (phase == Phase::Eliminating) {
             animT += dt;
             if (animT >= animDur) onEliminateAnimDone();
@@ -1047,6 +1068,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
     if (const char* lv = getenv("DDPLY_LEVEL")) {
         int n = atoi(lv);
         if (n > 0) startLv = n;
+    }
+    if (const char* sy = getenv("DDPLY_SYNC"); sy && sy[0] == '1') {
+        app->syncMode = true;
+        app->autoplayTimer = -6.0f;  // 打板后再等 3 秒才开始，视频从整盘未动开场
     }
     if (const char* au = getenv("DDPLY_AUTO"); au && au[0] == '1') {
         app->autoplay = true;

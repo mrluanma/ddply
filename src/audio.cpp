@@ -255,6 +255,10 @@ bool Audio::init() {
     SDL_PutAudioStreamData(stream_, primer, sizeof(primer));
     SDL_ResumeAudioStreamDevice(stream_);
 
+    if (const char* wavPath = SDL_getenv("DDPLY_AUDIO_WAV")) {
+        wavTap_ = fopen(wavPath, "wb");
+    }
+
     // 原版背景音乐，循环低音量混音
     bgmBuf_ = loadMp3(kSfx_Bgm, kSfx_Bgm_len, kRate, 0.35f);
     if (!bgmBuf_.empty()) {
@@ -269,12 +273,30 @@ void Audio::shutdown() {
         SDL_DestroyAudioStream(stream_);
         stream_ = nullptr;
     }
+    if (wavTap_) {
+        fclose(wavTap_);
+        wavTap_ = nullptr;
+    }
 }
 
 void Audio::play(Sfx s) {
     if (muted_ || !stream_) return;
     SDL_LockAudioStream(stream_);
     voices_.push_back(Voice{&clips_[static_cast<int>(s)], 0});
+    SDL_UnlockAudioStream(stream_);
+}
+
+void Audio::playTone(float freq, float dur) {
+    if (muted_ || !stream_) return;
+    SDL_LockAudioStream(stream_);
+    int n = static_cast<int>(kRate * dur);
+    toneBuf_.assign(static_cast<size_t>(n), 0.0f);
+    for (int i = 0; i < n; ++i) {
+        float t = static_cast<float>(i) / kRate;
+        float env = std::min(1.0f, std::min(i, n - i) / (kRate * 0.01f));  // 10ms 起落防爆音
+        toneBuf_[i] = 0.9f * env * SDL_sinf(2.0f * SDL_PI_F * freq * t);
+    }
+    voices_.push_back(Voice{&toneBuf_, 0});
     SDL_UnlockAudioStream(stream_);
 }
 
@@ -291,7 +313,13 @@ void SDLCALL Audio::feed(void* self, SDL_AudioStream* stream, int need, int) {
     Audio* a = static_cast<Audio*>(self);
     int frames = need / static_cast<int>(2 * sizeof(float));
     if (frames <= 0) return;
-    if (a->voices_.empty() && (!a->bgmOn_ || a->bgmBuf_.empty())) return;  // SDL pads any shortfall with silence
+    if (a->voices_.empty() && (!a->bgmOn_ || a->bgmBuf_.empty())) {
+        if (a->wavTap_) {
+            std::vector<float> zeros(static_cast<size_t>(frames) * 2, 0.0f);
+            fwrite(zeros.data(), sizeof(float), zeros.size(), a->wavTap_);
+        }
+        return;  // SDL pads any shortfall with silence
+    }
 
     std::vector<float>& out = a->mix_;
     out.assign(static_cast<size_t>(frames) * 2, 0.0f);
@@ -321,5 +349,6 @@ void SDLCALL Audio::feed(void* self, SDL_AudioStream* stream, int need, int) {
                                     [](const Voice& v) { return v.pos >= v.buf->size(); }),
                      a->voices_.end());
 
+    if (a->wavTap_) fwrite(out.data(), sizeof(float), out.size(), a->wavTap_);
     SDL_PutAudioStreamData(stream, out.data(), static_cast<int>(out.size() * sizeof(float)));
 }
