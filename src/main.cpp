@@ -139,6 +139,8 @@ struct App {
     bool reverting = false;
     float revertT = 0;
     float revertFrom = 0;
+    float revertTo = 0;    // 回退目标偏移：失败=0（弹回原位），成功=steps*pitch（滑向吸附位）
+    int settleSteps = 0;   // 成功吸附的整格步数（数据已在终点，视觉从 dragDelta 滑过去）
 
     bool inRect(float x, float y, SDL_FRect rc) const {
         return x >= rc.x && x < rc.x + rc.w && y >= rc.y && y < rc.y + rc.h;
@@ -500,12 +502,15 @@ struct App {
                     if (skip) continue;  // 已滑走：无子无垫
                 }
 
-                // 拖动/回退中的链格跳过静态绘制（在拖动层按偏移重画，但仍画垫子）
+                // 拖动/回退中的链格跳过静态绘制（在拖动层按偏移重画）。
+                // 跳过的是数据实际位置：拖动中=原位，成功吸附=位移后
                 if (dragging || reverting) {
                     bool inChain = false;
-                    for (const Pos& p : dragInfo.chain)
-                        if (p.r == r && p.c == c) { inChain = true; break; }
-                    if (inChain) continue;  // 链子在拖动层整体绘制（含垫子），原位透出背景
+                    for (const Pos& p : dragInfo.chain) {
+                        int pr = p.r + dragInfo.dr * settleSteps, pc = p.c + dragInfo.dc * settleSteps;
+                        if (pr == r && pc == c) { inChain = true; break; }
+                    }
+                    if (inChain) continue;
                 }
 
                 // 入场级联：棋子按 (行+列) 对角线次序弹入（视频开局填充动画）
@@ -559,13 +564,17 @@ struct App {
             }
         }
 
-        // 拖动层：链上棋子按轴向偏移绘制（回退动画共用——dragDelta 衰减回 0）
+        // 拖动层：链上棋子按轴向偏移绘制。视觉锚点是原位+dragDelta；
+        // 数据位置=原位+settleSteps 位移（拖动中/失败回退 settleSteps=0 即原位）
         if (dragging || reverting) {
             float ox = dragInfo.dc * dragDelta, oy = dragInfo.dr * dragDelta;
             for (const Pos& p : dragInfo.chain) {
+                int sr2 = p.r + dragInfo.dr * settleSteps, sc2 = p.c + dragInfo.dc * settleSteps;
+                const Cell& cell = game.board[sr2][sc2];
+                if (cell.word == 0) continue;  // 已消除（成功路径的被抓子）不画
                 SDL_FPoint cc0 = cellCenter(p.r, p.c);
                 SDL_FRect rc{cc0.x + ox - cs / 2, cc0.y + oy - cs / 2, cs, cs};
-                rr.drawCell(rc, game.board[p.r][p.c], 0, 1.0f, pulse, game.levelNum * 7);
+                rr.drawCell(rc, cell, 0, 1.0f, pulse, game.levelNum * 7);
             }
         }
 
@@ -775,6 +784,14 @@ struct App {
     // ---------- 输入 ----------
 
     void click(float x, float y) {
+        // 回退动画进行中又按下：立即收尾回退。否则新拖动会覆盖
+        // dragInfo.chain，回退动画与新拖动共用同一结构体互相践踏
+        if (reverting) {
+            reverting = false;
+            dragInfo.chain.clear();
+            dragDelta = 0;
+            settleSteps = 0;
+        }
         if (modal != Modal::None) {
             if (modal == Modal::Tutorial && inRect(x, y, layout.modalBtnSingle)) {
                 modal = Modal::None;
@@ -869,17 +886,24 @@ struct App {
             if (steps != 0) {
                 Pos ea, eb;
                 if (game.applyDrag(dragInfo, steps, &ea, &eb)) {
-                    // 拖动促成配对——直接自动消除（连线动画走正常消除流程）
+                    // 拖动促成配对——直接自动消除（连线动画走正常消除流程）。
+                    // 链上其余棋子从手指偏移位置滑向吸附位（不瞬移——瞬移看起来
+                    // 像"棋子随机出现在空格"）
                     doEliminate(ea, eb);
+                    reverting = true;
+                    revertT = 0;
+                    revertFrom = dragDelta;
+                    revertTo = (float)steps * pitch;
+                    settleSteps = steps;
                     dragging = false;
-                    dragInfo.chain.clear();
-                    dragDelta = 0;
                 } else {
                     // 未能促成消除：链条弹回原位（动画衰减 dragDelta→0）
                     audio.play(Sfx::Invalid);
                     reverting = true;
                     revertT = 0;
                     revertFrom = dragDelta;
+                    revertTo = 0;
+                    settleSteps = 0;
                     dragging = false;
                 }
             } else {
@@ -1000,15 +1024,17 @@ struct App {
             }
         }
 
-        // 拖动回退动画
+        // 拖动回退/吸附动画：从松手偏移插值到目标（失败=0 弹回，成功=吸附位）
         if (reverting) {
             revertT += dt;
             float k = std::min(1.0f, revertT / 0.15f);
-            dragDelta = revertFrom * (1.0f - k);
-            if (k >= 1.0f) {
+            k = 1 - (1 - k) * (1 - k);  // easeOut
+            dragDelta = revertFrom + (revertTo - revertFrom) * k;
+            if (revertT >= 0.15f) {
                 reverting = false;
                 dragInfo.chain.clear();
                 dragDelta = 0;
+                settleSteps = 0;
             }
             dirty = true;
         }

@@ -630,7 +630,8 @@ DragInfo Game::computeDrag(int r, int c, int dr, int dc) const {
     info.chain.push_back({r, c});
     for (const Pos& p : fwd) info.chain.push_back(p);
 
-    // 可移动范围：从链两端向外数连续空格（空洞/已消除都算空）
+    // 可移动范围：从链两端向外数连续空格（原版 isValidPosition 只查矩形
+    // 边界——空格不论成因皆可入，否则满盘开局时拖动机制完全锁死）
     auto countEmpty = [&](int sr, int sc, int er, int ec) {
         int n = 0;
         int cr = sr + er, cc = sc + ec;
