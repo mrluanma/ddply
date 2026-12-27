@@ -1,0 +1,1066 @@
+// 对对碰乐园 — main loop, input, and animation for the lianliankan-style
+// pair-matching gameplay. SDL_callback structured (SDL_AppInit/Event/Iterate).
+#define SDL_MAIN_USE_CALLBACKS 1
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "audio.hpp"
+#include "game.hpp"
+#include "icon_data.h"
+#include "render.hpp"
+#include "storage.hpp"
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
+namespace {
+
+// 屏幕上的动画状态
+enum class Phase { Idle, Eliminating, Sliding, Shuffling, Over };
+enum class Modal { None, Win, Lose, Tutorial };
+
+struct SlidingPiece {
+    int word;
+    CellType type;
+    float x0, y0, x1, y1;  // 像素坐标
+};
+
+struct FloatText {
+    std::string str;
+    float x, y, t = 0, dur = 1.2f;
+    SDL_FColor color;
+};
+
+// 棋子点按弹跳/抖动动画（移植原版 scaleIcon/rotateAnim）
+struct PieceAnim {
+    Pos p;
+    float t = 0;
+};
+
+// 消除星星粒子：从消除点飞向进度条（原版 starEffectPrefab + xingxing 音效）
+struct StarP {
+    float x0, y0;   // 出生点
+    float tx, ty;   // 目标（进度条）
+    float t = 0, dur = 0.65f;
+    float cx, cy;   // 贝塞尔控制点（弧线）
+    float size = 1.0f;
+};
+
+struct App {
+    SDL_Window* window = nullptr;
+    SDL_Renderer* sdl = nullptr;
+    Renderer rr;
+    Audio audio;
+    Game game;
+    Stats stats;
+    Layout layout{};
+    SDL_Cursor* curArrow = nullptr;
+    SDL_Cursor* curHand = nullptr;
+
+    Phase phase = Phase::Idle;
+    Modal modal = Modal::None;
+
+    // 选中态
+    Pos selected{-1, -1};
+    bool hasSelection = false;
+
+    // 消除动画
+    float animT = 0;
+    float animDur = 0.45f;
+    EliminateResult lastElim{};
+    bool hasElim = false;
+    // 滑动动画
+    std::vector<SlidingPiece> sliding;
+    float slideT = 0, slideDur = 0.28f;
+    // 洗牌动画
+    float shuffleT = 0;
+
+    // 提示
+    Pos hintA{-1, -1}, hintB{-1, -1};
+    float hintTimer = 0;
+
+    std::vector<FloatText> texts;
+
+    uint64_t lastTick = 0;
+    float pulse = 0;  // 自由运行秒表
+    bool dirty = true;
+    bool autoplay = false;
+    float autoplayTimer = 0;
+
+    // 拖动状态：按压→超阈值锁轴→整块拖动→松手吸附
+    bool pressOnPiece = false;
+    Pos pressCell{};
+    float pressX = 0, pressY = 0;
+    bool dragging = false;
+    DragInfo dragInfo;
+    float dragDelta = 0;  // 沿轴像素位移（含方向，已钳制）
+
+    // 星星/连击
+    int bestCombo = 0;
+
+    // 棋子动画与粒子
+    std::vector<PieceAnim> pops;    // 点按弹跳（0.1s）
+    std::vector<PieceAnim> shakes;  // 摇头（0.16s）
+    std::vector<StarP> stars;
+    float barPulse = 0;          // 进度条脉冲（星星到达）
+    uint64_t levelStartMs = 0;   // 入场级联动画起点
+    // 双击检测（原版：500ms 内双击同子 → 所有同词棋子抖动提示）
+    Pos lastTapCell{-1, -1};
+    uint64_t lastTapMs = 0;
+    // 拖动回退动画
+    bool reverting = false;
+    float revertT = 0;
+    float revertFrom = 0;
+
+    bool inRect(float x, float y, SDL_FRect rc) const {
+        return x >= rc.x && x < rc.x + rc.w && y >= rc.y && y < rc.y + rc.h;
+    }
+
+    // 屏幕坐标 → 棋盘格（含边框坐标系 1..kRows, 1..kCols）；不在棋盘返回 false
+    bool cellAt(float x, float y, int& r, int& c) const {
+        const Layout& L = layout;
+        float relX = x - L.boardRect.x, relY = y - L.boardRect.y;
+        float pitch = L.cellSize + L.cellGap;
+        int cc = (int)(relX / pitch), rr2 = (int)(relY / pitch);
+        // 校验落在格子内而不是缝隙
+        float fx = relX - cc * pitch, fy = relY - rr2 * pitch;
+        if (cc < 0 || cc >= kCols || rr2 < 0 || rr2 >= kRows) return false;
+        if (fx > L.cellSize || fy > L.cellSize) return false;
+        r = rr2 + 1;
+        c = cc + 1;
+        return true;
+    }
+
+    SDL_FRect cellRectScreen(int r, int c) const {
+        // r,c 为含边框坐标（1..kRows, 1..kCols）
+        const Layout& L = layout;
+        return SDL_FRect{L.boardRect.x + (c - 1) * (L.cellSize + L.cellGap),
+                         L.boardRect.y + (r - 1) * (L.cellSize + L.cellGap), L.cellSize,
+                         L.cellSize};
+    }
+    SDL_FPoint cellCenter(int r, int c) const {
+        SDL_FRect rc = cellRectScreen(r, c);
+        return {rc.x + rc.w / 2, rc.y + rc.h / 2};
+    }
+
+    void addText(float x, float y, const char* str, SDL_FColor color, float dur = 1.2f) {
+        texts.push_back({str, x, y, 0, dur, color});
+    }
+
+    void startLevel(int n) {
+        game.startLevel(n);
+        phase = Phase::Idle;
+        modal = Modal::None;
+        hasSelection = false;
+        hintTimer = 0;
+        sliding.clear();
+        texts.clear();
+        stars.clear();
+        pops.clear();
+        shakes.clear();
+        reverting = false;
+        levelStartMs = SDL_GetTicks();
+        dirty = true;
+    }
+
+    void syncWindow() {
+        int w = 0, h = 0;
+        SDL_GetWindowSizeInPixels(window, &w, &h);
+        SDL_SetRenderLogicalPresentation(sdl, w, h, SDL_LOGICAL_PRESENTATION_DISABLED);
+        refreshLayout();
+    }
+
+    void refreshLayout() {
+        int w = 0, h = 0;
+        SDL_GetWindowSizeInPixels(window, &w, &h);
+        float scale = SDL_GetWindowDisplayScale(window);
+        if (scale < 1) scale = 1;
+        layout = computeLayout((float)w / scale, (float)h / scale, 0);
+    }
+
+    void persistStats() { saveStats(stats); }
+
+    // ---------- 交互核心 ----------
+
+    void shakePiece(int r, int c) { shakes.push_back({{r, c}, 0}); }
+
+    void shakeSameWord(int word) {
+        for (int r = 1; r <= kRows; ++r)
+            for (int c = 1; c <= kCols; ++c)
+                if (game.board[r][c].word == word) shakePiece(r, c);
+    }
+
+    void tapCell(int r, int c) {
+        Cell& cell = game.board[r][c];
+        if (!cell.isPiece()) {
+            hasSelection = false;
+            return;
+        }
+        audio.play(Sfx::Select);
+        pops.push_back({{r, c}, 0});  // 原版 scaleIcon：每次点按图标弹跳
+
+        // 双击同一子（500ms 内）：所有同词棋子抖动提示（原版 showSameWordGrid）
+        uint64_t now = SDL_GetTicks();
+        bool doubleTap = (lastTapCell.r == r && lastTapCell.c == c && now - lastTapMs < 500);
+        lastTapCell = {r, c};
+        lastTapMs = now;
+        if (doubleTap) shakeSameWord(cell.word);
+
+        if (!hasSelection) {
+            selected = {r, c};
+            hasSelection = true;
+            hintTimer = 0;
+            return;
+        }
+        if (selected.r == r && selected.c == c) {
+            hasSelection = false;  // 再点自己取消
+            return;
+        }
+        Pos first = selected;
+        Cell& firstCell = game.board[first.r][first.c];
+        if (firstCell.word != cell.word) {
+            // 不同种：改选新棋子
+            selected = {r, c};
+            return;
+        }
+        // 同种：尝试消除
+        if (game.canEliminate(first.r, first.c, r, c)) {
+            doEliminate(first, {r, c});
+        } else {
+            // 不可连通：两子摇头 + 取消选中（原版 rotateAnim x2 + cancelTouch）
+            audio.play(Sfx::Invalid);
+            shakePiece(first.r, first.c);
+            shakePiece(r, c);
+            hasSelection = false;
+        }
+    }
+
+    void doEliminate(Pos a, Pos b) {
+        uint64_t now = SDL_GetTicks();
+        lastElim = game.eliminate(a.r, a.c, b.r, b.c, now);
+        hasElim = true;
+        hasSelection = false;
+        phase = Phase::Eliminating;
+        animT = 0;
+        animDur = 0.5f;
+        audio.play(Sfx::Special);  // compose.mp3
+        // 原版：5 秒内连续消除，第 3 次起出夸奖特效（eliminateCount-2>=0）
+        if (game.comboCount >= 2) {
+            static const char* kCombo[] = {"好!", "漂亮!", "酷!", "太棒了!", "不可思议!"};
+            int idx = std::min((int)(sizeof(kCombo) / sizeof(kCombo[0])) - 1, game.comboCount - 2);
+            SDL_FPoint p = cellCenter(b.r, b.c);
+            addText(p.x, p.y - 30, kCombo[idx], rgba(255, 220, 100), 1.0f);
+            bestCombo = std::max(bestCombo, game.comboCount + 1);
+        }
+        // 星星粒子：从两个消除点（及其中点）飞向进度条
+        {
+            SDL_FPoint pa = cellCenter(a.r, a.c);
+            SDL_FPoint pb = cellCenter(b.r, b.c);
+            SDL_FPoint mid{(pa.x + pb.x) / 2, (pa.y + pb.y) / 2};
+            SDL_FRect barBg{layout.movesRect.x, layout.movesRect.y, layout.movesRect.w, layout.movesRect.h};
+            float tx = barBg.x + barBg.w - 8, ty = barBg.y + barBg.h / 2;
+            SDL_FPoint srcs[3] = {pa, mid, pb};
+            for (int i = 0; i < 3; ++i) {
+                StarP sp;
+                sp.x0 = srcs[i].x;
+                sp.y0 = srcs[i].y;
+                sp.tx = tx;
+                sp.ty = ty;
+                // 弧线控制点：中点向垂直方向偏移
+                float mx = (sp.x0 + tx) / 2, my = (sp.y0 + ty) / 2;
+                sp.cx = mx + (i - 1) * 30.0f;
+                sp.cy = my - 60.0f - i * 20.0f;
+                sp.dur = 0.55f + i * 0.08f;
+                sp.size = 0.8f + i * 0.25f;
+                stars.push_back(sp);
+            }
+        }
+        hintTimer = 0;
+    }
+
+    void onEliminateAnimDone() {
+        // 触发滑动
+        std::vector<SlideMove> moves = game.slideStep();
+        if (!moves.empty()) {
+            sliding.clear();
+            for (const SlideMove& m : moves) {
+                SDL_FPoint from = cellCenter(m.from.r, m.from.c);
+                SDL_FPoint to = cellCenter(m.to.r, m.to.c);
+                sliding.push_back({game.board[m.to.r][m.to.c].word, game.board[m.to.r][m.to.c].type,
+                                   from.x, from.y, to.x, to.y});
+            }
+            phase = Phase::Sliding;
+            slideT = 0;
+            audio.play(Sfx::Drop);
+        } else {
+            finishSettle();
+        }
+    }
+
+    void finishSettle() {
+        phase = Phase::Idle;
+        hasElim = false;
+        sliding.clear();
+        // 胜利判定
+        if (game.cleared()) {
+            winLevel();
+            return;
+        }
+        // 死局判定
+        if (!game.hasMoves()) {
+            if (game.shuffleCount < game.maxShuffles) {
+                game.shuffle();
+                phase = Phase::Shuffling;
+                shuffleT = 0;
+                audio.play(Sfx::Shuffle);
+                addText(layout.boardRect.x + layout.boardRect.w / 2,
+                        layout.boardRect.y + layout.boardRect.h / 2, "无可消组合，自动重排!",
+                        rgba(255, 235, 160), 1.4f);
+            } else {
+                loseLevel();
+            }
+        }
+    }
+
+    void winLevel() {
+        phase = Phase::Over;
+        modal = Modal::Win;
+        audio.play(Sfx::Win);
+        RumbleWinnerRewards();
+    }
+
+    void RumbleWinnerRewards() {
+        int reward = 30 + game.maxShuffles - game.shuffleCount * 5 + (int)(game.progress() * 0);
+        reward = std::max(20, reward);
+        stats.totalFeed += reward;
+        if (game.levelNum >= stats.highestLevel) {
+            stats.highestLevel = game.levelNum + 1;
+        }
+        persistStats();
+    }
+
+    void loseLevel() {
+        phase = Phase::Over;
+        modal = Modal::Lose;
+        audio.play(Sfx::Lose);
+    }
+
+    void showHint() {
+        Pos a, b;
+        if (game.findPair(a, b)) {
+            hintA = a;
+            hintB = b;
+            hintTimer = 3.0f;
+            audio.play(Sfx::Select);
+        }
+    }
+
+    void manualShuffle() {
+        if (phase != Phase::Idle) return;
+        if (game.shuffleCount < game.maxShuffles) {
+            game.shuffle();
+            phase = Phase::Shuffling;
+            shuffleT = 0;
+            audio.play(Sfx::Shuffle);
+        }
+    }
+
+    // ---------- 绘制 ----------
+
+    void draw() {
+        rr.clear(rgba(74, 133, 62));  // 农场绿地背景（bgTex 覆盖）
+        {
+            int w = 0, h = 0;
+            SDL_GetWindowSizeInPixels(window, &w, &h);
+            float scale = SDL_GetWindowDisplayScale(window);
+            rr.drawBackground(SDL_FRect{0, 0, w / scale, h / scale});
+        }
+
+        const Layout& L = layout;
+        float cs = L.cellSize;
+
+        // 棋盘区域衬底
+        SDL_FRect back{L.boardRect.x - cs * 0.14f, L.boardRect.y - cs * 0.14f,
+                       L.boardRect.w + cs * 0.28f, L.boardRect.h + cs * 0.28f};
+        rr.fillRoundedRect(back, cs * 0.26f, rgba(96, 66, 40, 200));  // 棕土色
+
+        // 格子
+        for (int r = 1; r <= kRows; ++r) {
+            for (int c = 1; c <= kCols; ++c) {
+                const Cell& cell = game.board[r][c];
+                bool isHole = !game.inBoard[r][c];
+                if (isHole) continue;  // 孔洞：透出土壤背景
+                SDL_FRect rc = cellRectScreen(r, c);
+                if (cell.type == CellType::Empty && cell.word == 0) {
+                    // 消除后的空格：保留瓷砖垫（视频版特征）
+                    rr.drawTilePad(rc, 1.0f);
+                    continue;
+                }
+
+                // 消除动画中：被消的两子渐隐
+                float alpha = 1.0f;
+                if (phase == Phase::Eliminating && hasElim) {
+                    for (Pos p : {lastElim.a, lastElim.b}) {
+                        if (p.r == r && p.c == c) alpha = 1.0f - animT / animDur;
+                    }
+                    for (auto& v : lastElim.rocketVictims) {
+                        if ((v.first.r == r && v.first.c == c) || (v.second.r == r && v.second.c == c))
+                            alpha = 1.0f - animT / animDur;
+                    }
+                }
+                // 滑动动画中：滑动的棋子不画在原位（由滑动层绘制）
+                if (phase == Phase::Sliding) {
+                    bool skip = false;
+                    for (auto& sp : sliding) {
+                        SDL_FPoint center = {rc.x + rc.w / 2, rc.y + rc.h / 2};
+                        if (std::fabs(sp.x1 - center.x) < 1 && std::fabs(sp.y1 - center.y) < 1) skip = true;
+                    }
+                    if (skip) {
+                        // 仍画垫子
+                        rr.drawTilePad(rc, 1.0f);
+                        continue;
+                    }
+                }
+
+                // 拖动/回退中的链格跳过静态绘制（在拖动层按偏移重画，但仍画垫子）
+                if (dragging || reverting) {
+                    bool inChain = false;
+                    for (const Pos& p : dragInfo.chain)
+                        if (p.r == r && p.c == c) { inChain = true; break; }
+                    if (inChain) {
+                        rr.drawTilePad(rc, 1.0f);
+                        continue;
+                    }
+                }
+
+                // 入场级联：棋子按 (行+列) 对角线次序弹入（视频开局填充动画）
+                float appearScale = 1.0f;
+                if (levelStartMs) {
+                    float el = (SDL_GetTicks() - levelStartMs) / 1000.0f;
+                    float delay = ((r - 1) + (c - 1)) * 0.028f;
+                    float k = (el - delay) / 0.16f;
+                    if (k < 1.0f) {
+                        if (k <= 0.0f) continue;  // 还没轮到：整格不画
+                        // 过冲弹跳
+                        float overshoot = 1.15f;
+                        appearScale = k < 0.7f ? (k / 0.7f) * overshoot
+                                               : overshoot - (k - 0.7f) / 0.3f * (overshoot - 1.0f);
+                        dirty = true;
+                    }
+                }
+                // 点按弹跳 + 摇头动画
+                float pieceScale = appearScale;
+                double pieceAngle = 0.0;
+                for (auto& pa : pops) {
+                    if (pa.p.r == r && pa.p.c == c) {
+                        float k = pa.t / 0.1f;  // 原版 1→1.2→1 共 0.1s
+                        pieceScale *= 1.0f + 0.2f * std::sin(std::min(k, 1.0f) * 3.14159f);
+                    }
+                }
+                for (auto& sa : shakes) {
+                    if (sa.p.r == r && sa.p.c == c) {
+                        float k = sa.t / 0.16f;  // 原版 ±10° 摇摆
+                        pieceAngle = 10.0 * std::sin(k * 3.14159f * 2.0) * (1.0 - k);
+                    }
+                }
+                int sel = 0;
+                if (hasSelection && selected.r == r && selected.c == c) sel = 1;
+                else if (hintTimer > 0 && ((hintA.r == r && hintA.c == c) || (hintB.r == r && hintB.c == c)))
+                    sel = 2;
+                rr.drawCell(rc, cell, sel, alpha, pulse, game.levelNum * 7, pieceScale, pieceAngle);
+            }
+        }
+
+        // 滑动动画层
+        if (phase == Phase::Sliding) {
+            float k = std::min(1.0f, slideT / slideDur);
+            k = 1 - (1 - k) * (1 - k);  // easeOut
+            for (auto& sp : sliding) {
+                float x = sp.x0 + (sp.x1 - sp.x0) * k;
+                float y = sp.y0 + (sp.y1 - sp.y0) * k;
+                SDL_FRect rc{x - cs / 2, y - cs / 2, cs, cs};
+                Cell ghost{sp.word, sp.type};
+                rr.drawCell(rc, ghost, 0, 1.0f, pulse, game.levelNum * 7);
+            }
+        }
+
+        // 拖动层：链上棋子按轴向偏移绘制（回退动画共用——dragDelta 衰减回 0）
+        if (dragging || reverting) {
+            float ox = dragInfo.dc * dragDelta, oy = dragInfo.dr * dragDelta;
+            for (const Pos& p : dragInfo.chain) {
+                SDL_FPoint cc0 = cellCenter(p.r, p.c);
+                SDL_FRect rc{cc0.x + ox - cs / 2, cc0.y + oy - cs / 2, cs, cs};
+                rr.drawCell(rc, game.board[p.r][p.c], 0, 1.0f, pulse, game.levelNum * 7);
+            }
+        }
+
+        // 星星粒子层：沿贝塞尔弧线飞向进度条
+        for (auto& sp : stars) {
+            float k = std::min(1.0f, sp.t / sp.dur);
+            float u = 1 - k;
+            float x = u * u * sp.x0 + 2 * u * k * sp.cx + k * k * sp.tx;
+            float y = u * u * sp.y0 + 2 * u * k * sp.cy + k * k * sp.ty;
+            float sz = cs * 0.16f * sp.size * (1.0f - k * 0.4f);
+            SDL_FColor gold = rgba(255, 225, 110, (int)(255 * (1.0f - k * k)));
+            // 四角星形
+            SDL_FPoint star[8] = {
+                {x, y - sz}, {x + sz * 0.25f, y - sz * 0.25f}, {x + sz, y}, {x + sz * 0.25f, y + sz * 0.25f},
+                {x, y + sz}, {x - sz * 0.25f, y + sz * 0.25f}, {x - sz, y}, {x - sz * 0.25f, y - sz * 0.25f},
+            };
+            rr.fillConvex(star, 8, gold);
+        }
+
+        // 消除连线
+        if (phase == Phase::Eliminating && hasElim && !lastElim.path.empty()) {
+            float alpha = animT < animDur * 0.7f ? 1.0f : 1.0f - (animT - animDur * 0.7f) / (animDur * 0.3f);
+            SDL_FColor lineCol = rgba(255, 225, 100, (int)(230 * alpha));
+            for (size_t i = 1; i < lastElim.path.size(); ++i) {
+                SDL_FPoint p0 = cellCenter(lastElim.path[i - 1].r, lastElim.path[i - 1].c);
+                SDL_FPoint p1 = cellCenter(lastElim.path[i].r, lastElim.path[i].c);
+                // 粗线：用法线偏移填多边形
+                float dx = p1.x - p0.x, dy = p1.y - p0.y;
+                float len = std::sqrt(dx * dx + dy * dy);
+                if (len < 1e-3f) continue;
+                float nx = -dy / len * cs * 0.09f, ny = dx / len * cs * 0.09f;
+                SDL_FPoint pts[4] = {{p0.x + nx, p0.y + ny}, {p1.x + nx, p1.y + ny},
+                                     {p1.x - nx, p1.y - ny}, {p0.x - nx, p0.y - ny}};
+                rr.fillConvex(pts, 4, lineCol);
+                rr.drawCircle(p1.x, p1.y, cs * 0.09f, lineCol);
+                rr.drawCircle(p0.x, p0.y, cs * 0.09f, lineCol);
+            }
+        }
+
+        drawHUD();
+
+        // 浮动文字
+        for (auto& t : texts) {
+            float k = t.t / t.dur;
+            float y = t.y - k * 40;
+            SDL_FColor c = t.color;
+            c.a *= (1 - k * k);
+            rr.drawText(t.x - rr.textWidth(layout.uiTextPx * 1.1f, t.str.c_str()) / 2, y,
+                        layout.uiTextPx * 1.1f, c, t.str.c_str());
+        }
+
+        if (modal != Modal::None) drawModal();
+        SDL_RenderPresent(sdl);
+    }
+
+    void drawHUD() {
+        const Layout& L = layout;
+        float px = L.uiTextPx;
+        char buf[128];
+
+        // 第一行：关卡（左）| 鱼食（中）| 重排（右）
+        std::snprintf(buf, sizeof(buf), "第%d关", game.levelNum);
+        rr.drawText(L.levelRect.x, L.levelRect.y, px * 1.0f, rgba(255, 240, 200), buf);
+        std::snprintf(buf, sizeof(buf), "鱼食 %dg", stats.totalFeed);
+        rr.drawText(L.feedRect.x + L.feedRect.w / 2 - rr.textWidth(px * 0.8f, buf) / 2,
+                    L.feedRect.y, px * 0.8f, rgba(255, 214, 120), buf);
+        std::snprintf(buf, sizeof(buf), "重排 %d/%d", game.maxShuffles - game.shuffleCount,
+                      game.maxShuffles);
+        rr.drawText(L.scoreRect.x + L.scoreRect.w - rr.textWidth(px * 0.85f, buf),
+                    L.scoreRect.y, px * 0.85f, rgba(230, 240, 235), buf);
+
+        // 第二行：进度条（% 叠加在条内）——视频版：蓝色条 + 终点白小鸡 + 星星到达脉冲
+        float prog = game.progress();
+        float chickR = L.movesRect.h * 0.9f;
+        SDL_FRect barBg{L.movesRect.x, L.movesRect.y + L.movesRect.h * 0.2f,
+                        L.movesRect.w - chickR * 0.8f, L.movesRect.h * 0.6f};
+        rr.fillRoundedRect(barBg, barBg.h * 0.5f, rgba(0, 0, 0, 90));
+        if (prog > 0) {
+            float pulseScale = barPulse > 0 ? 1.0f + barPulse * 0.6f : 1.0f;
+            SDL_FRect fill{barBg.x, barBg.y, barBg.w * prog, barBg.h * pulseScale};
+            fill.y = barBg.y + barBg.h / 2 - fill.h / 2;
+            rr.fillRoundedRect(fill, fill.h * 0.5f, rgba(90, 200, 255));
+        }
+        std::snprintf(buf, sizeof(buf), "%d%%", (int)(prog * 100));
+        rr.drawText(barBg.x + barBg.w / 2 - rr.textWidth(px * 0.8f, buf) / 2,
+                    barBg.y + barBg.h / 2 - px * 0.42f, px * 0.8f, rgba(255, 255, 255), buf);
+        // 终点小鸡：白团子 + 橙冠 + 尖嘴（视频进度条右端的白鸡）
+        {
+            float cx = barBg.x + barBg.w + chickR * 0.15f;
+            float cy = barBg.y + barBg.h / 2 - chickR * 0.15f;
+            float pulse2 = barPulse > 0 ? 1.0f + barPulse * 1.2f : 1.0f;
+            float cr = chickR * 0.62f * pulse2;
+            rr.drawCircle(cx, cy, cr, rgba(255, 255, 255));
+            rr.drawCircle(cx - cr * 0.35f, cy - cr * 0.15f, cr * 0.12f, rgba(60, 60, 60));  // 左眼
+            rr.drawCircle(cx + cr * 0.35f, cy - cr * 0.15f, cr * 0.12f, rgba(60, 60, 60));  // 右眼
+            SDL_FPoint beak[3] = {{cx - cr * 0.15f, cy + cr * 0.15f}, {cx + cr * 0.15f, cy + cr * 0.15f}, {cx, cy + cr * 0.45f}};
+            rr.fillConvex(beak, 3, rgba(255, 160, 60));  // 嘴
+            SDL_FPoint comb[3] = {{cx - cr * 0.2f, cy - cr * 0.8f}, {cx + cr * 0.2f, cy - cr * 0.8f}, {cx, cy - cr * 0.35f}};
+            rr.fillConvex(comb, 3, rgba(255, 90, 80));  // 冠
+        }
+
+        // 按钮：提示/打乱为大绿椭圆（视频风格），其余小圆钮
+        drawButton(L.restartBtn, "重", true);
+        drawButton(L.prevLvlBtn, "<", game.levelNum > 1);
+        drawButton(L.nextLvlBtn, ">", game.levelNum < stats.highestLevel);
+        drawBigButton(L.hintBtn, "提示", true);
+        drawBigButton(L.shuffleBtn, "打乱", game.shuffleCount < game.maxShuffles);
+        drawButton(L.muteBtn, stats.muted ? "静" : "音", true);
+        drawButton(L.helpBtn, "?", true);
+
+        // 版本
+        rr.drawText(L.versionAnchor.x - rr.textWidth(px * 0.6f, APP_VERSION), L.versionAnchor.y - px * 0.8f,
+                    px * 0.6f, rgba(255, 255, 255, 60), APP_VERSION);
+    }
+
+    // 视频版大绿椭圆按钮（亮绿渐变感 + 白描边）
+    void drawBigButton(SDL_FRect rc, const char* label, bool enabled) {
+        SDL_FColor base = enabled ? rgba(104, 184, 66) : rgba(104, 184, 66, 110);
+        rr.fillRoundedRect(rc, rc.h * 0.5f, base);
+        SDL_FRect hi{rc.x + rc.w * 0.08f, rc.y + rc.h * 0.10f, rc.w * 0.84f, rc.h * 0.42f};
+        rr.fillRoundedRect(hi, hi.h * 0.5f, rgba(150, 214, 96, enabled ? 200 : 100));
+        float px = rc.h * 0.44f;
+        rr.drawText(rc.x + rc.w / 2 - rr.textWidth(px, label) / 2, rc.y + rc.h / 2 - px * 0.55f, px,
+                    enabled ? rgba(255, 255, 255) : rgba(255, 255, 255, 110), label);
+    }
+
+    void drawButton(SDL_FRect rc, const char* label, bool enabled) {
+        rr.fillRoundedRect(rc, rc.h * 0.5f, enabled ? rgba(48, 116, 62) : rgba(48, 116, 62, 110));
+        float px = rc.h * 0.42f;
+        rr.drawText(rc.x + rc.w / 2 - rr.textWidth(px, label) / 2, rc.y + rc.h / 2 - px * 0.55f, px,
+                    enabled ? rgba(245, 252, 246) : rgba(245, 252, 246, 110), label);
+    }
+
+    void drawModal() {
+        const Layout& L = layout;
+        // 遮罩
+        int w = 0, h = 0;
+        SDL_GetWindowSizeInPixels(window, &w, &h);
+        float scale = SDL_GetWindowDisplayScale(window);
+        rr.fillRect(SDL_FRect{0, 0, w / scale, h / scale}, rgba(0, 0, 0, 120));
+
+        rr.fillRoundedRect(L.modalPanel, L.modalPanel.w * 0.06f, rgba(250, 246, 235, 245));
+        float cx = L.modalPanel.x + L.modalPanel.w / 2;
+        float px = L.modalTextPx;
+        if (modal == Modal::Tutorial) {
+            const char* title2 = "玩法说明";
+            rr.drawText(cx - rr.textWidth(px * 1.4f, title2) / 2, L.modalPanel.y + px * 1.0f, px * 1.4f,
+                        rgba(60, 90, 60), title2);
+            const char* rules =
+                "点击两个相同的动物，\n"
+                "它们之间能用不超过两次拐弯的\n"
+                "折线连通即可消除。\n"
+                "\n"
+                "清空全部动物即可过关！\n"
+                "冰层要在旁边消除来击破，\n"
+                "火箭配对会炸掉更多动物。";
+            float ty = L.modalPanel.y + px * 2.8f;
+            char line[128];
+            const char* p = rules;
+            while (*p) {
+                const char* nl = strchr(p, '\n');
+                int len = nl ? (int)(nl - p) : (int)strlen(p);
+                snprintf(line, sizeof line, "%.*s", len, p);
+                if (len > 0)
+                    rr.drawText(cx - rr.textWidth(px * 0.85f, line) / 2, ty, px * 0.85f, rgba(80, 100, 80), line);
+                ty += px * 1.15f;
+                p = nl ? nl + 1 : p + strlen(p);
+            }
+            drawButton(L.modalBtnA, "知道了", true);
+            return;
+        }
+        const char* title = modal == Modal::Win ? "过关啦!" : "死局了…";
+        rr.drawText(cx - rr.textWidth(px * 1.6f, title) / 2, L.modalPanel.y + px * 1.2f, px * 1.6f,
+                    rgba(60, 90, 60), title);
+
+        if (modal == Modal::Win) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "鱼食 +%dg", 30);
+            rr.drawText(cx - rr.textWidth(px, buf) / 2, L.modalPanel.y + px * 3.4f, px, rgba(150, 110, 40),
+                        buf);
+        }
+
+        drawButton(L.modalBtnA, modal == Modal::Win ? "下一关" : "重试", true);
+        drawButton(L.modalBtnB, "重玩本关", true);
+    }
+
+    // ---------- 输入 ----------
+
+    void click(float x, float y) {
+        if (modal != Modal::None) {
+            if (inRect(x, y, layout.modalBtnA)) {
+                if (modal == Modal::Tutorial) { modal = Modal::None; return; }
+                if (modal == Modal::Win) startLevel(game.levelNum + 1);
+                else startLevel(game.levelNum);
+                return;
+            }
+            if (inRect(x, y, layout.modalBtnB)) {
+                startLevel(game.levelNum);
+                return;
+            }
+            return;
+        }
+        if (inRect(x, y, layout.restartBtn)) {
+            startLevel(game.levelNum);
+            return;
+        }
+        if (inRect(x, y, layout.prevLvlBtn) && game.levelNum > 1) {
+            startLevel(game.levelNum - 1);
+            return;
+        }
+        if (inRect(x, y, layout.nextLvlBtn) && game.levelNum < stats.highestLevel) {
+            startLevel(game.levelNum + 1);
+            return;
+        }
+        if (inRect(x, y, layout.hintBtn)) {
+            showHint();
+            return;
+        }
+        if (inRect(x, y, layout.shuffleBtn)) {
+            manualShuffle();
+            return;
+        }
+        if (inRect(x, y, layout.muteBtn)) {
+            stats.muted = !stats.muted;
+            audio.setMuted(stats.muted);
+            persistStats();
+            return;
+        }
+        if (inRect(x, y, layout.helpBtn)) {
+            modal = Modal::Tutorial;
+            return;
+        }
+
+        if (phase != Phase::Idle) return;
+        int r = 0, c = 0;
+        if (cellAt(x, y, r, c) && game.board[r][c].isPiece()) {
+            // 棋子上按下：记录候选，可能是点选也可能是拖动起点
+            pressOnPiece = true;
+            pressCell = {r, c};
+            pressX = x;
+            pressY = y;
+        }
+    }
+
+    // 拖动中：超阈值锁方向轴，整块跟随手指（像素级钳制在可移动范围内）
+    void dragMove(float x, float y) {
+        if (!pressOnPiece || phase != Phase::Idle) return;
+        float dx = x - pressX, dy = y - pressY;
+        if (!dragging) {
+            if (dx * dx + dy * dy < 100.0f) return;  // 10px 阈值（同原版）
+            int dr = 0, dc = 0;
+            if (std::fabs(dx) > std::fabs(dy))
+                dc = dx > 0 ? 1 : -1;
+            else
+                dr = dy > 0 ? 1 : -1;
+            dragInfo = game.computeDrag(pressCell.r, pressCell.c, dr, dc);
+            if (dragInfo.chain.empty() || (dragInfo.maxFwd == 0 && dragInfo.maxBwd == 0)) {
+                dragInfo.chain.clear();
+                return;  // 不可拖（藤蔓/被夹死），保持点选语义
+            }
+            dragging = true;
+            hasSelection = false;  // 拖动取消点选
+        }
+        // 沿轴投影位移（点积：正 = 沿轴正方向）并钳制在 [-maxBwd, maxFwd] * pitch
+        float pitch = layout.cellSize + layout.cellGap;
+        float raw = dx * dragInfo.dc + dy * dragInfo.dr;
+        float lo = -(float)dragInfo.maxBwd * pitch, hi = (float)dragInfo.maxFwd * pitch;
+        dragDelta = std::clamp(raw, lo, hi);
+        dirty = true;
+    }
+
+    // 松手：拖动则按最近整格吸附；未拖动则按点选处理
+    void release(float x, float y) {
+        if (dragging) {
+            float pitch = layout.cellSize + layout.cellGap;
+            int steps = (int)std::lround(dragDelta / pitch);
+            steps = std::clamp(steps, -dragInfo.maxBwd, dragInfo.maxFwd);
+            if (steps != 0) {
+                Pos ea, eb;
+                if (game.applyDrag(dragInfo, steps, &ea, &eb)) {
+                    // 拖动促成配对——直接自动消除（连线动画走正常消除流程）
+                    doEliminate(ea, eb);
+                    dragging = false;
+                    dragInfo.chain.clear();
+                    dragDelta = 0;
+                } else {
+                    // 未能促成消除：链条弹回原位（动画衰减 dragDelta→0）
+                    audio.play(Sfx::Invalid);
+                    reverting = true;
+                    revertT = 0;
+                    revertFrom = dragDelta;
+                    dragging = false;
+                }
+            } else {
+                dragging = false;
+                dragInfo.chain.clear();
+                dragDelta = 0;
+            }
+            if (!reverting) {
+                dragInfo.chain.clear();
+                dragDelta = 0;
+            }
+            pressOnPiece = false;
+            dirty = true;
+            return;
+        }
+        if (pressOnPiece) {
+            pressOnPiece = false;
+            // 点选：只有松开仍在本格才算（避免误触）
+            int r = 0, c = 0;
+            if (cellAt(x, y, r, c) && r == pressCell.r && c == pressCell.c) tapCell(r, c);
+        }
+    }
+
+    void tick() {
+        uint64_t now = SDL_GetTicks();
+        float dt = (now - lastTick) / 1000.0f;
+        lastTick = now;
+        pulse += dt;
+
+        if (hintTimer > 0) hintTimer -= dt;
+
+        if (phase == Phase::Eliminating) {
+            animT += dt;
+            if (animT >= animDur) onEliminateAnimDone();
+            dirty = true;
+        } else if (phase == Phase::Sliding) {
+            slideT += dt;
+            if (slideT >= slideDur) finishSettle();
+            dirty = true;
+        } else if (phase == Phase::Shuffling) {
+            shuffleT += dt;
+            if (shuffleT >= 0.5f) {
+                phase = Phase::Idle;
+                if (!game.hasMoves()) {
+                    // 重排后仍无解（极端）→ 再试或判负
+                    finishSettle();
+                }
+            }
+            dirty = true;
+        }
+
+        if (autoplay && phase == Phase::Idle && modal == Modal::None) {
+            autoplayTimer += dt;
+            if (autoplayTimer > 0.35f) {
+                autoplayTimer = 0;
+                Pos a, b;
+                if (game.findPair(a, b)) {
+                    doEliminate(a, b);
+                    dirty = true;
+                }
+            }
+        }
+        // 胜利 modal 下自动点下一关
+        if (autoplay && modal == Modal::Win) {
+            autoplayTimer += dt;
+            if (autoplayTimer > 1.0f) {
+                autoplayTimer = 0;
+                startLevel(game.levelNum + 1);
+            }
+        }
+
+        // 拖动回退动画
+        if (reverting) {
+            revertT += dt;
+            float k = std::min(1.0f, revertT / 0.15f);
+            dragDelta = revertFrom * (1.0f - k);
+            if (k >= 1.0f) {
+                reverting = false;
+                dragInfo.chain.clear();
+                dragDelta = 0;
+            }
+            dirty = true;
+        }
+        // 棋子弹跳/摇头
+        for (auto& pa : pops) pa.t += dt;
+        pops.erase(std::remove_if(pops.begin(), pops.end(), [](const PieceAnim& a) { return a.t >= 0.1f; }),
+                   pops.end());
+        for (auto& sa : shakes) sa.t += dt;
+        shakes.erase(std::remove_if(shakes.begin(), shakes.end(), [](const PieceAnim& a) { return a.t >= 0.16f; }),
+                     shakes.end());
+        if (!pops.empty() || !shakes.empty()) dirty = true;
+        // 星星粒子
+        for (auto& sp : stars) sp.t += dt;
+        bool arrived = false;
+        for (auto& sp : stars)
+            if (sp.t >= sp.dur) arrived = true;
+        stars.erase(std::remove_if(stars.begin(), stars.end(), [](const StarP& sp) { return sp.t >= sp.dur; }),
+                    stars.end());
+        if (arrived) barPulse = 0.25f;
+        if (!stars.empty()) dirty = true;
+        if (barPulse > 0) {
+            barPulse -= dt;
+            dirty = true;
+        }
+        // 级联入场期间持续重绘
+        if (levelStartMs && SDL_GetTicks() - levelStartMs < 1200) dirty = true;
+
+        for (auto& t : texts) t.t += dt;
+        texts.erase(std::remove_if(texts.begin(), texts.end(), [](const FloatText& t) { return t.t >= t.dur; }),
+                    texts.end());
+
+        if (dirty) {
+            draw();
+            dirty = false;
+        }
+    }
+};
+
+}  // namespace
+
+// --- SDL callbacks ---
+
+SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
+#ifndef __EMSCRIPTEN__
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+#endif
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
+        SDL_Log("SDL_Init: %s", SDL_GetError());
+        return SDL_APP_FAILURE;
+    }
+    App* app = new App();
+    *appstate = app;
+
+    if (!SDL_CreateWindowAndRenderer("对对碰乐园", 480, 860,
+                                     SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY,
+                                     &app->window, &app->sdl)) {
+        SDL_Log("CreateWindowAndRenderer: %s", SDL_GetError());
+        return SDL_APP_FAILURE;
+    }
+#ifndef __EMSCRIPTEN__
+    SDL_SetRenderVSync(app->sdl, 1);
+    if (SDL_Surface* ic = SDL_CreateSurfaceFrom(kIconW, kIconH, SDL_PIXELFORMAT_RGBA32,
+                                                (void*)kIconRGBA, kIconW * 4)) {
+        SDL_SetWindowIcon(app->window, ic);
+        SDL_DestroySurface(ic);
+    }
+#endif
+    app->rr.init(app->sdl);
+    app->curArrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+    app->curHand = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+    app->audio.init();
+    app->stats = loadStats();
+    app->audio.setMuted(app->stats.muted);
+    app->lastTick = SDL_GetTicks();
+    app->syncWindow();
+
+    int startLv = app->stats.highestLevel;
+#ifdef __EMSCRIPTEN__
+    int urlLv = EM_ASM_INT({
+        var v = new URLSearchParams(window.location.search).get('level');
+        return v ? parseInt(v, 10) : 0;
+    });
+    if (urlLv > 0) startLv = urlLv;
+    if (EM_ASM_INT({ return new URLSearchParams(window.location.search).get('auto') ? 1 : 0; })) {
+        app->autoplay = true;
+    }
+#endif
+    SDL_Log("init: startLv=%d highest=%d", startLv, app->stats.highestLevel);
+    app->game.startLevel(startLv);
+    app->refreshLayout();
+    if (!app->stats.tutorialSeen && app->stats.highestLevel <= 1) {
+        app->stats.tutorialSeen = true;
+        saveStats(app->stats);
+    }
+    return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
+    App* app = static_cast<App*>(appstate);
+    switch (event->type) {
+        case SDL_EVENT_QUIT:
+            return SDL_APP_SUCCESS;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (event->button.button == SDL_BUTTON_LEFT) {
+                SDL_ConvertEventToRenderCoordinates(app->sdl, event);
+                app->click(event->button.x, event->button.y);
+                app->dirty = true;
+            }
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            if (event->button.button == SDL_BUTTON_LEFT) {
+                SDL_ConvertEventToRenderCoordinates(app->sdl, event);
+                app->release(event->button.x, event->button.y);
+                app->dirty = true;
+            }
+            break;
+        case SDL_EVENT_MOUSE_MOTION:
+            if (app->pressOnPiece) {
+                SDL_ConvertEventToRenderCoordinates(app->sdl, event);
+                app->dragMove(event->motion.x, event->motion.y);
+            }
+            break;
+        case SDL_EVENT_FINGER_DOWN: {
+            int w = 0, h = 0;
+            SDL_GetWindowSizeInPixels(app->window, &w, &h);
+            app->click(event->tfinger.x * w, event->tfinger.y * h);
+            app->dirty = true;
+            break;
+        }
+        case SDL_EVENT_FINGER_UP: {
+            int w = 0, h = 0;
+            SDL_GetWindowSizeInPixels(app->window, &w, &h);
+            app->release(event->tfinger.x * w, event->tfinger.y * h);
+            app->dirty = true;
+            break;
+        }
+        case SDL_EVENT_FINGER_MOTION: {
+            if (app->pressOnPiece) {
+                int w = 0, h = 0;
+                SDL_GetWindowSizeInPixels(app->window, &w, &h);
+                app->dragMove(event->tfinger.x * w, event->tfinger.y * h);
+            }
+            break;
+        }
+        case SDL_EVENT_WINDOW_RESIZED:
+            app->syncWindow();
+            break;
+        case SDL_EVENT_KEY_DOWN: {
+            SDL_Keycode k = event->key.key;
+            if (k == SDLK_A) {
+                app->autoplay = !app->autoplay;
+                app->autoplayTimer = 0;
+            }
+            else if (k == SDLK_R) app->startLevel(app->game.levelNum);
+            else if (k == SDLK_H) app->showHint();
+            else if (k == SDLK_S) app->manualShuffle();
+            else if (k == SDLK_M) {
+                app->stats.muted = !app->stats.muted;
+                app->audio.setMuted(app->stats.muted);
+                app->persistStats();
+            } else if (k == SDLK_RIGHTBRACKET && app->game.levelNum < app->stats.highestLevel)
+                app->startLevel(app->game.levelNum + 1);
+            else if (k == SDLK_LEFTBRACKET && app->game.levelNum > 1)
+                app->startLevel(app->game.levelNum - 1);
+            app->dirty = true;
+            break;
+        }
+        default:
+            break;
+    }
+    return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDL_AppIterate(void* appstate) {
+    App* app = static_cast<App*>(appstate);
+    app->tick();
+    return SDL_APP_CONTINUE;
+}
+
+void SDL_AppQuit(void* appstate, SDL_AppResult) {
+    App* app = static_cast<App*>(appstate);
+    saveStats(app->stats);
+    app->audio.shutdown();
+    app->rr.shutdown();
+    SDL_DestroyCursor(app->curArrow);
+    SDL_DestroyCursor(app->curHand);
+    SDL_DestroyRenderer(app->sdl);
+    SDL_DestroyWindow(app->window);
+    delete app;
+    SDL_Quit();
+}

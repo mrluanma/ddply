@@ -1,0 +1,8 @@
+# 构建产物
+build/
+build-web/
+dist/
+node_modules/
+*.o
+*.dSYM/
+.DS_Store
