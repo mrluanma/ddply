@@ -245,6 +245,22 @@ struct App {
         if (doubleTap) shakeSameWord(cell.word);
 
         if (!hasSelection) {
+            // 单击自动匹配：存在可连通的同词棋子则直接消除（取最近的），
+            // 否则进入选中态
+            Pos best = {-1, -1};
+            float bestD = 1e9f;
+            for (int r2 = 1; r2 <= kRows; ++r2)
+                for (int c2 = 1; c2 <= kCols; ++c2) {
+                    if (r2 == r && c2 == c) continue;
+                    if (game.board[r2][c2].word != cell.word) continue;
+                    if (!game.canEliminate(r, c, r2, c2)) continue;
+                    float d = (float)((r2 - r) * (r2 - r) + (c2 - c) * (c2 - c));
+                    if (d < bestD) { bestD = d; best = {r2, c2}; }
+                }
+            if (best.r >= 0) {
+                doEliminate({r, c}, best);
+                return;
+            }
             selected = {r, c};
             hasSelection = true;
             hintTimer = 0;
