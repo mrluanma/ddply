@@ -1,66 +1,58 @@
-# 庄园消消乐 (Manor Match-3)
+# 对对碰乐园 (ddply)
 
-A manor-themed match-3 game in C++20 with SDL3. It runs natively on desktop
-and on the web as an installable PWA. Rendering is procedural (no image assets)
-and sound effects are synthesized at runtime, so SDL3 is the only third-party
-library; text uses the bundled single-header
-[`stb_truetype`](third_party/stb_truetype.h) with an embedded **STHeiti** subset
-covering exactly the Chinese characters the game uses (see
-[assets/README.md](assets/README.md)).
+复刻支付宝小程序「对对碰乐园」的离线版连连看——无登录、无广告、可装到主屏幕。
+C++20 + SDL3 + Emscripten，native 与 web/PWA 双端同码。
 
-## 玩法 (How to play)
+**在线试玩**：https://mrluanma.github.io/ddply/ （iPhone：Safari 打开 → 分享 →
+添加到主屏幕，全屏独立运行）
 
-- **点击**两个相邻图标，或直接**拖拽**，交换位置；连成 3 个及以上相同图案即消除。
-- **4 连消**生成直线特效（清整行/整列）；**L/T 形**生成炸弹（3×3）；
-  **5 连消**生成彩虹饲料球（交换消除全屏同色）。两个特效相邻互换触发超级组合。
-- 每关有**步数限制**与**收集目标**（收集图标 / 破冰 / 得分）。带冰霜的格子需在其上
-  消除来破冰，厚冰需消除 2 次。无可消组合时自动洗牌。
-- 过关获得 1–3 星与**庄园饲料**奖励，步数剩得越多奖励越多。
-- 快捷键：`R` 重玩本关、`H` 提示、`M` 静音、`?` 教程、`[` / `]` 切换关卡、`Esc` 退出。
+## 玩法
 
-There are 10 handcrafted levels (清晨庄园 … 黄金大丰收); beyond level 10 the game
-generates procedurally scaled levels endlessly. Progress, best score, total feed,
-the mute preference, and the in-progress game all persist.
+- **点击**两个相同的图案，**同行/同列直线无遮挡**连通即可消除（不能折弯）。
+  单击时若存在可消的对子会直接消除最近的一对。
+- **按住拖动**：整行整列推动图案（只有前方的跟着动）。松手时被抓图案落点的
+  直线视野内有同词图案即消除——多个方向都能消时自己点选消哪边，
+  一个都配不上则全部归位。
+- 「提示」高亮可消对子；没有对子时提示一个能促成消除的拖动。
+- 清空棋盘过关；无对子也无拖动解时自动重排，重排次数耗尽判负。
+- 每个图标最多出现 4 次，35-40 种图标同场——眼力挑战。
+- 快捷键：`H` 提示、`S` 重排、`M` 静音、`R` 重玩、`A` 自动游玩、`[`/`]` 换关。
 
-## Building
-
-Native (macOS/Linux/Windows), SDL3 is fetched and linked statically:
+## 构建
 
 ```sh
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-./build/manor_match3        # or the .app / .exe it produces
-```
+# native (macOS bundle)，SDL3 静态链接
+cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j8
 
-Web (Emscripten PWA):
-
-```sh
+# web/PWA
 emcmake cmake -B build-web -DCMAKE_BUILD_TYPE=MinSizeRel
-cmake --build build-web
-cmake --install build-web --prefix dist   # complete deployable site
+cmake --build build-web -j8
+cmake --install build-web --prefix dist   # dist/ 完整可部署站点
 ```
 
-## Tests
+## 测试
 
-The rules engine (`src/game.cpp`) has no SDL dependency and is covered by a
-standalone test suite:
+规则引擎（`src/game.cpp`）无 SDL 依赖，可独立编译 fuzz/仿真：
 
 ```sh
-c++ -std=c++20 tests/test_game.cpp src/game.cpp -I src -o /tmp/tgame && /tmp/tgame
+clang++ -std=c++20 -O2 -Isrc tests/test_game.cpp src/game.cpp -o /tmp/t && /tmp/t
 ```
 
-## Regenerating the embedded font
+## 关卡视频录制
 
-`src/font_data.h` embeds a subset of STHeiti containing only the characters used
-in the sources. After editing visible strings:
+引擎离线直出（音视频同游戏时钟逐帧对齐）：
 
 ```sh
-python3 -m venv /tmp/ftenv && /tmp/ftenv/bin/pip install fonttools
+scripts/record_levels.sh 1 100   # 一关一个 mp4 到 recordings/levels/
+```
+
+## 字体
+
+中文渲染用 STHeiti 子集（只收字符串字面量中的字符）。UI 文字改动后：
+
+```sh
+python3 -m venv /tmp/ftenv && /tmp/ftenv/bin/pip install fonttools brotli
 /tmp/ftenv/bin/python scripts/gen_font.py
 ```
 
-## License
-
-Public domain (CC0 / Unlicense) — see [UNLICENSE](UNLICENSE). The bundled font
-bytes come from the system's STHeiti for local builds; swap in a freely licensed
-CJK font (and update `scripts/gen_font.py`) for redistribution.
+更多实现细节与坑见 [AGENTS.md](AGENTS.md)。
