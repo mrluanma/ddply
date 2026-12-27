@@ -675,10 +675,6 @@ struct App {
         drawBigButton(L.shuffleBtn, "打乱", game.shuffleCount < game.maxShuffles);
         drawButton(L.muteBtn, stats.muted ? "静" : "音", true);
         drawButton(L.helpBtn, "?", true);
-
-        // 版本
-        rr.drawText(L.versionAnchor.x - rr.textWidth(px * 0.6f, APP_VERSION), L.versionAnchor.y - px * 0.8f,
-                    px * 0.6f, rgba(255, 255, 255, 60), APP_VERSION);
     }
 
     // 视频版大绿椭圆按钮（亮绿渐变感 + 白描边）
@@ -1115,7 +1111,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
         SDL_Log("CreateWindowAndRenderer: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
-#ifndef __EMSCRIPTEN__
+#ifdef __EMSCRIPTEN__
+    // canvas 填满浏览器窗口并随其 resize——否则固定 480x860，窄屏手机上溢出
+    SDL_SetWindowFillDocument(app->window, true);
+#else
     SDL_SetRenderVSync(app->sdl, getenv("DDPLY_VIDEO") ? 0 : 1);  // 录制模式解除帧率 cap
     if (SDL_Surface* ic = SDL_CreateSurfaceFrom(kIconW, kIconH, SDL_PIXELFORMAT_RGBA32,
                                                 (void*)kIconRGBA, kIconW * 4)) {
@@ -1171,7 +1170,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
         }
     }
 #endif
-    SDL_Log("init: startLv=%d highest=%d", startLv, app->stats.highestLevel);
+    SDL_Log("init: v%s startLv=%d highest=%d", APP_VERSION, startLv, app->stats.highestLevel);
     app->game.startLevel(startLv);
     app->refreshLayout();
     if (!app->stats.tutorialSeen && app->stats.highestLevel <= 1) {

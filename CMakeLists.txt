@@ -56,6 +56,7 @@ if(EMSCRIPTEN)
             ${CMAKE_CURRENT_SOURCE_DIR}/web/manifest.webmanifest
             ${CMAKE_CURRENT_SOURCE_DIR}/web/icon-192.png
             ${CMAKE_CURRENT_SOURCE_DIR}/web/icon-512.png
+            ${CMAKE_CURRENT_SOURCE_DIR}/web/favicon.ico
             $<TARGET_FILE_DIR:ddply>
         COMMAND ${CMAKE_COMMAND}
             -DSW_IN=${CMAKE_CURRENT_SOURCE_DIR}/web/sw.js
@@ -75,6 +76,7 @@ if(EMSCRIPTEN)
         ${CMAKE_CURRENT_SOURCE_DIR}/web/manifest.webmanifest
         ${CMAKE_CURRENT_SOURCE_DIR}/web/icon-192.png
         ${CMAKE_CURRENT_SOURCE_DIR}/web/icon-512.png
+        ${CMAKE_CURRENT_SOURCE_DIR}/web/favicon.ico
         DESTINATION .
     )
 endif()
