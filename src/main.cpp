@@ -243,6 +243,22 @@ struct App {
         if (doubleTap) shakeSameWord(cell.word);
 
         if (!hasSelection) {
+            // 单击自动匹配：存在可连通的同词棋子则直接消除（取最近的），
+            // 否则按原逻辑进入选中态
+            Pos best = {-1, -1};
+            float bestD = 1e9f;
+            for (int r2 = 1; r2 <= kRows; ++r2)
+                for (int c2 = 1; c2 <= kCols; ++c2) {
+                    if (r2 == r && c2 == c) continue;
+                    if (game.board[r2][c2].word != cell.word) continue;
+                    if (!game.canEliminate(r, c, r2, c2)) continue;
+                    float d = (float)((r2 - r) * (r2 - r) + (c2 - c) * (c2 - c));
+                    if (d < bestD) { bestD = d; best = {r2, c2}; }
+                }
+            if (best.r >= 0) {
+                doEliminate({r, c}, best);
+                return;
+            }
             selected = {r, c};
             hasSelection = true;
             hintTimer = 0;
@@ -895,7 +911,10 @@ struct App {
         pulse += dt;
         if (renderMode) dirty = true;  // 帧流必须连续
 
-        if (hintTimer > 0) hintTimer -= dt;
+        if (hintTimer > 0) {
+            hintTimer -= dt;
+            dirty = true;  // 高亮无动画驱动，须持续重绘（否则被 dirty 门控跳过）
+        }
 
         if (syncMode && !syncFired && pulse >= 3.0f) {
             syncFired = true;
@@ -1098,6 +1117,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
 #ifndef __EMSCRIPTEN__
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
 #endif
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");  // 触摸只走 FINGER 事件，避免双事件流
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         SDL_Log("SDL_Init: %s", SDL_GetError());
         return SDL_APP_FAILURE;
@@ -1205,17 +1225,24 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
                 app->dragMove(event->motion.x, event->motion.y);
             }
             break;
+        // 触摸：tfinger 是归一化坐标——换算到渲染逻辑空间（backing/scale），
+        // 否则 Retina 上坐标大 3 倍全部落空。浏览器兼容鼠标事件已被
+        // preventDefault 抑制 + SDL 触摸鼠标模拟已关，不会双发。
         case SDL_EVENT_FINGER_DOWN: {
             int w = 0, h = 0;
             SDL_GetWindowSizeInPixels(app->window, &w, &h);
-            app->click(event->tfinger.x * w, event->tfinger.y * h);
+            float sc = SDL_GetWindowDisplayScale(app->window);
+            if (sc < 1) sc = 1;
+            app->click(event->tfinger.x * w / sc, event->tfinger.y * h / sc);
             app->dirty = true;
             break;
         }
         case SDL_EVENT_FINGER_UP: {
             int w = 0, h = 0;
             SDL_GetWindowSizeInPixels(app->window, &w, &h);
-            app->release(event->tfinger.x * w, event->tfinger.y * h);
+            float sc = SDL_GetWindowDisplayScale(app->window);
+            if (sc < 1) sc = 1;
+            app->release(event->tfinger.x * w / sc, event->tfinger.y * h / sc);
             app->dirty = true;
             break;
         }
@@ -1223,7 +1250,9 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
             if (app->pressOnPiece) {
                 int w = 0, h = 0;
                 SDL_GetWindowSizeInPixels(app->window, &w, &h);
-                app->dragMove(event->tfinger.x * w, event->tfinger.y * h);
+                float sc = SDL_GetWindowDisplayScale(app->window);
+                if (sc < 1) sc = 1;
+                app->dragMove(event->tfinger.x * w / sc, event->tfinger.y * h / sc);
             }
             break;
         }

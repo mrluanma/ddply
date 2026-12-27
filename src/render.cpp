@@ -19,8 +19,9 @@
 // the values the shell exposes as CSS variables on :root, converted from CSS
 // (logical) pixels to the device pixels the layout works in.
 EM_JS(double, sai_inset, (const char* prop), {
-    var v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(UTF8ToString(prop))) || 0;
-    return v * (window.devicePixelRatio || 1);
+    // CSS px（= layout 的pt单位）。不得乘 devicePixelRatio——computeLayout
+    // 的 w/h 输入是点数（像素/scale），insets 乘 dpr 会 3 倍虚增压缩棋盘
+    return parseFloat(getComputedStyle(document.documentElement).getPropertyValue(UTF8ToString(prop))) || 0;
 });
 #endif
 
@@ -789,8 +790,8 @@ void Renderer::drawCell(SDL_FRect rc, const Cell& cell, int selected, float alph
             fillRect(SDL_FRect{x - th / 2, sy > 0 ? y : y - len, th, len}, c);
         }
     } else if (selected == 2) {
-        float glow = 0.5f + 0.5f * std::sin(pulse * 5.0f);
-        fillRoundedRect(rc, rc.w * 0.2f, rgba(120, 220, 255, (int)(70 * glow * alpha)));
+        float glow = 0.7f + 0.3f * std::sin(pulse * 5.0f);
+        fillRoundedRect(rc, rc.w * 0.2f, rgba(120, 220, 255, (int)(130 * glow * alpha)));
     }
 }
 
