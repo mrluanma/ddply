@@ -71,3 +71,16 @@ uv run --with fonttools,brotli fonttools subset ...  # 见 tools/ 或 git 历史
 Page.navigate + Input.dispatchMouseEvent + Page.captureScreenshot。
 注意：service worker 缓存会导致反复加载旧版本——测试前 unregister + caches.delete，
 或换新 chrome profile。console 日志用 Runtime.consoleAPICalled 监听。
+
+## 关键不变量：配对奇偶性
+
+棋盘上每个 word 的数量必须始终为偶数，否则关卡数学上不可能通关（odd-pair 软锁）。
+冰/石头等占位障碍会把格子移出配对池——**障碍转换总数必须为偶数**（gen_levels.py 已保证）。
+修改关卡生成/障碍逻辑后必须跑仿真验证（无头引擎仿真，参考 /tmp/simmulti.cpp 模式：
+g++ -std=c++20 -O2 -Isrc sim.cpp src/game.cpp，lookahead+drag autoplay 应当 5/5 通关）。
+
+## native 录屏
+
+`screencapture -V <秒> -l<windowid> out.mov` 可录单窗口视频（60fps）。
+**必须让 -V 自然到期**——pkill/SIGTERM 会丢失未收尾的文件。
+窗口 id 用 pyobjc CGWindowListCopyWindowInfo 查（owner 名 = 对对碰乐园）。
