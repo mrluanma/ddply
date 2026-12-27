@@ -522,6 +522,8 @@ void Game::startLevel(int level, uint32_t customSeed) {
             for (int c = 0; c < kCols; ++c) {
                 int br = r + 1, bc = c + 1;
                 uint8_t v = grid[r][c];
+                // 用户确认：关卡不要空洞——空位全部按普通格填满
+                if (v == 0) v = 1;
                 if (v != 0) inBoard[br][bc] = true;
                 switch ((CellType)v) {
                     case CellType::Normal:
