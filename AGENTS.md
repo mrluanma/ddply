@@ -98,3 +98,10 @@ ffmpeg -i /tmp/v.mp4 -f f32le -ar 44100 -ac 2 -i /tmp/a.raw \
 画面为纯游戏内容（无窗口装饰）。产物不入库（.gitignore: recordings/、*.mp4）。
 另：`DDPLY_SYNC=1` 打板同步（白闪+1kHz）是为 screencapture 时代设计的，
 直出模式不需要。
+
+批量录制：`DDPLY_ENDLEVEL=N` 连录到第 N 关（判负自动重开本关）；
+单关模式（默认）过关定格 4.5s 自动退出——循环调用即一关一视频。
+录制模式不读不写存档（鱼食从 0 起，并行安全）、禁用 vsync 解除帧率 cap。
+并行批处理时临时文件必须按关卡编号隔离（曾经三路共用一对临时文件
+互相覆盖的教训）。参考脚本模式见 git 历史 /tmp/ddply-batch-record.sh。
+

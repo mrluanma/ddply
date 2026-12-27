@@ -113,6 +113,7 @@ struct App {
     long frameCount = 0;
     long winFrame = -1;
     long endFrame = -1;
+    int endLevel = 0;  // DDPLY_ENDLEVEL：录到这一关过关为止（0=单关模式）
 
     // 拖动状态：按压→超阈值锁轴→整块拖动→松手吸附
     bool pressOnPiece = false;
@@ -210,7 +211,10 @@ struct App {
         layout = computeLayout((float)w / scale, (float)h / scale, 0);
     }
 
-    void persistStats() { saveStats(stats); }
+    void persistStats() {
+        if (renderMode) return;  // 录制不入档
+        saveStats(stats);
+    }
 
     // ---------- 交互核心 ----------
 
@@ -1035,10 +1039,18 @@ struct App {
     // 引擎直出：回读帧写 ffmpeg 管道 + 离线混音 1/30s + 终止判定
     void captureFrame() {
         frameCount++;
-        // 终止：过关弹窗定格 4.5s 后收尾；300s 兜底
-        if (modal == Modal::Win && winFrame < 0) winFrame = frameCount;
+        // 判负自动重开本关（连录鲁棒性）
+        if (modal == Modal::Lose) {
+            startLevel(game.levelNum);
+        }
+        // 终止：目标关卡过关弹窗定格 4.5s 后收尾；单关模式首胜即停；
+        // 连录模式按规模放大兜底（每关 3 分钟）
+        bool targetWin = (modal == Modal::Win) &&
+                         (endLevel == 0 || game.levelNum >= endLevel);
+        if (targetWin && winFrame < 0) winFrame = frameCount;
         if (winFrame > 0 && endFrame < 0) endFrame = winFrame + (long)(4.5 * 30);
-        if (frameCount > 300 * 30 && endFrame < 0) endFrame = frameCount;
+        long cap = endLevel > 0 ? (long)endLevel * 180 * 30 : 300L * 30;
+        if (frameCount > cap && endFrame < 0) endFrame = frameCount;
 
         if (!videoPipe) {
             int w = 0, h = 0;
@@ -1046,7 +1058,8 @@ struct App {
             char cmd[1024];
             std::snprintf(cmd, sizeof(cmd),
                           "ffmpeg -y -v error -f rawvideo -pix_fmt rgba -s %dx%d -r 30 -i pipe:0"
-                          " -an -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p '%s'",
+                          " -an -vf scale=640:-2 -c:v libx264 -preset veryfast -crf 20"
+                          " -pix_fmt yuv420p '%s'",
                           w, h, videoOut.c_str());
             videoPipe = popen(cmd, "w");
             if (!videoPipe) SDL_Log("video: popen ffmpeg failed");
@@ -1103,7 +1116,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
         return SDL_APP_FAILURE;
     }
 #ifndef __EMSCRIPTEN__
-    SDL_SetRenderVSync(app->sdl, 1);
+    SDL_SetRenderVSync(app->sdl, getenv("DDPLY_VIDEO") ? 0 : 1);  // 录制模式解除帧率 cap
     if (SDL_Surface* ic = SDL_CreateSurfaceFrom(kIconW, kIconH, SDL_PIXELFORMAT_RGBA32,
                                                 (void*)kIconRGBA, kIconW * 4)) {
         SDL_SetWindowIcon(app->window, ic);
@@ -1115,6 +1128,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
     app->curHand = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
     app->audio.init();
     app->stats = loadStats();
+    // renderMode 在下方环境变量解析后才确定，这里先标记，解析后归零
     app->audio.setMuted(app->stats.muted);
     app->lastTick = SDL_GetTicks();
     app->syncWindow();
@@ -1148,7 +1162,13 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
     if (const char* vo = getenv("DDPLY_VIDEO"); vo && vo[0]) {
         app->renderMode = true;
         app->videoOut = vo;
-        app->noAdvance = true;  // 过关定格，由 captureFrame 计时收尾
+        app->stats = Stats{};  // 每关视频独立：鱼食 0 起，最高关不限制
+        app->stats.highestLevel = 999;
+        if (const char* el = getenv("DDPLY_ENDLEVEL"); el && el[0]) {
+            app->endLevel = std::atoi(el);  // 连录多关：过关自动推进
+        } else {
+            app->noAdvance = true;  // 单关：过关定格，由 captureFrame 计时收尾
+        }
     }
 #endif
     SDL_Log("init: startLv=%d highest=%d", startLv, app->stats.highestLevel);
