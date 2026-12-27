@@ -143,5 +143,32 @@
     })();
   </script>
   {{{ SCRIPT }}}
+  <script>
+    (function () {
+      if (window.navigator.standalone !== true) return;
+      window.addEventListener('load', function () {
+        setTimeout(function () {
+          var c = document.getElementById('canvas');
+          var r = c ? c.getBoundingClientRect() : { width: 0, height: 0 };
+          var vv = window.visualViewport || { width: 0, height: 0, scale: 0 };
+          var lines = [
+            'innerW/H: ' + window.innerWidth + 'x' + window.innerHeight,
+            'screen: ' + screen.width + 'x' + screen.height,
+            'avail: ' + screen.availWidth + 'x' + screen.availHeight,
+            'visVP: ' + vv.width.toFixed(0) + 'x' + vv.height.toFixed(0) + ' @' + (vv.scale || 0).toFixed(2),
+            'docEl: ' + document.documentElement.clientWidth + 'x' + document.documentElement.clientHeight,
+            'canvasCss: ' + r.width.toFixed(0) + 'x' + r.height.toFixed(0),
+            'canvasPx: ' + (c ? c.width + 'x' + c.height : '?'),
+            'dpr: ' + window.devicePixelRatio,
+            'bodyRect: ' + document.body.getBoundingClientRect().width.toFixed(0) + 'x' + document.body.getBoundingClientRect().height.toFixed(0)
+          ];
+          var d = document.createElement('div');
+          d.style.cssText = 'position:fixed;top:35%;left:0;right:0;z-index:9999;background:rgba(0,0,0,0.85);color:#0f0;font:14px/1.6 monospace;padding:10px;white-space:pre;pointer-events:none';
+          d.textContent = lines.join('\n');
+          document.body.appendChild(d);
+        }, 3000);
+      });
+    })();
+  </script>
 </body>
 </html>
