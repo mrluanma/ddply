@@ -616,20 +616,29 @@ struct App {
         }
         std::snprintf(buf, sizeof(buf), "%d%%", (int)(prog * 100));
         rr.drawText(barBg.x + barBg.w / 2 - rr.textWidth(px * 0.8f, buf) / 2,
-                    barBg.y + barBg.h / 2 - px * 0.42f, px * 0.8f, rgba(255, 255, 255), buf);
-        // 终点小鸡：白团子 + 橙冠 + 尖嘴（视频进度条右端的白鸡）
+                    barBg.y + barBg.h / 2 - px * 0.25f, px * 0.8f, rgba(255, 255, 255), buf);
+        // 终点小鸡：原版为站立正面白团子——红冠顶头、小嘴居中、脚踩条下
         {
             float cx = barBg.x + barBg.w + chickR * 0.15f;
             float cy = barBg.y + barBg.h / 2 - chickR * 0.15f;
             float pulse2 = barPulse > 0 ? 1.0f + barPulse * 1.2f : 1.0f;
             float cr = chickR * 0.62f * pulse2;
-            rr.drawCircle(cx, cy, cr, rgba(255, 255, 255));
-            rr.drawCircle(cx - cr * 0.35f, cy - cr * 0.15f, cr * 0.12f, rgba(60, 60, 60));  // 左眼
-            rr.drawCircle(cx + cr * 0.35f, cy - cr * 0.15f, cr * 0.12f, rgba(60, 60, 60));  // 右眼
-            SDL_FPoint beak[3] = {{cx - cr * 0.15f, cy + cr * 0.15f}, {cx + cr * 0.15f, cy + cr * 0.15f}, {cx, cy + cr * 0.45f}};
-            rr.fillConvex(beak, 3, rgba(255, 160, 60));  // 嘴
-            SDL_FPoint comb[3] = {{cx - cr * 0.2f, cy - cr * 0.8f}, {cx + cr * 0.2f, cy - cr * 0.8f}, {cx, cy - cr * 0.35f}};
-            rr.fillConvex(comb, 3, rgba(255, 90, 80));  // 冠
+            // 脚（小橙短棍，先画露在体外）
+            rr.fillRect(SDL_FRect{cx - cr * 0.28f, cy + cr * 0.82f, cr * 0.10f, cr * 0.30f}, rgba(255, 160, 60));
+            rr.fillRect(SDL_FRect{cx + cr * 0.18f, cy + cr * 0.82f, cr * 0.10f, cr * 0.30f}, rgba(255, 160, 60));
+            // 身体：微蛋形白团（椭圆用两层圆近似：主体 + 下腹加宽）
+            rr.drawCircle(cx, cy + cr * 0.08f, cr * 0.92f, rgba(255, 255, 255));
+            rr.drawCircle(cx, cy - cr * 0.18f, cr * 0.78f, rgba(255, 255, 255));
+            // 冠：头顶中央小红团（两瓣）
+            rr.drawCircle(cx - cr * 0.10f, cy - cr * 0.88f, cr * 0.14f, rgba(240, 80, 70));
+            rr.drawCircle(cx + cr * 0.08f, cy - cr * 0.92f, cr * 0.16f, rgba(240, 80, 70));
+            // 眼：中部两小点
+            rr.drawCircle(cx - cr * 0.30f, cy - cr * 0.18f, cr * 0.10f, rgba(60, 60, 60));
+            rr.drawCircle(cx + cr * 0.30f, cy - cr * 0.18f, cr * 0.10f, rgba(60, 60, 60));
+            // 嘴：两眼之间下方的小橙菱形（正面尖嘴）
+            SDL_FPoint beak[4] = {{cx, cy - cr * 0.08f}, {cx + cr * 0.14f, cy + cr * 0.04f},
+                                  {cx, cy + cr * 0.16f}, {cx - cr * 0.14f, cy + cr * 0.04f}};
+            rr.fillConvex(beak, 4, rgba(255, 160, 60));
         }
 
         // 按钮：提示/打乱为大绿椭圆（视频风格），其余小圆钮
@@ -653,14 +662,14 @@ struct App {
         SDL_FRect hi{rc.x + rc.w * 0.08f, rc.y + rc.h * 0.10f, rc.w * 0.84f, rc.h * 0.42f};
         rr.fillRoundedRect(hi, hi.h * 0.5f, rgba(150, 214, 96, enabled ? 200 : 100));
         float px = rc.h * 0.44f;
-        rr.drawText(rc.x + rc.w / 2 - rr.textWidth(px, label) / 2, rc.y + rc.h / 2 - px * 0.55f, px,
+        rr.drawText(rc.x + rc.w / 2 - rr.textWidth(px, label) / 2, rc.y + rc.h / 2 - px * 0.38f, px,
                     enabled ? rgba(255, 255, 255) : rgba(255, 255, 255, 110), label);
     }
 
     void drawButton(SDL_FRect rc, const char* label, bool enabled) {
         rr.fillRoundedRect(rc, rc.h * 0.5f, enabled ? rgba(48, 116, 62) : rgba(48, 116, 62, 110));
         float px = rc.h * 0.42f;
-        rr.drawText(rc.x + rc.w / 2 - rr.textWidth(px, label) / 2, rc.y + rc.h / 2 - px * 0.55f, px,
+        rr.drawText(rc.x + rc.w / 2 - rr.textWidth(px, label) / 2, rc.y + rc.h / 2 - px * 0.38f, px,
                     enabled ? rgba(245, 252, 246) : rgba(245, 252, 246, 110), label);
     }
 
