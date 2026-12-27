@@ -444,7 +444,7 @@ struct App {
             audio.play(Sfx::Invalid);
             addText(layout.boardRect.x + layout.boardRect.w / 2,
                     layout.boardRect.y + layout.boardRect.h / 2, "死局了，快打乱！",
-                    rgba(255, 70, 50), 1.6f);
+                    rgba(255, 235, 160), 1.6f);
             dirty = true;
         }
     }
