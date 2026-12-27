@@ -790,8 +790,18 @@ void Renderer::drawCell(SDL_FRect rc, const Cell& cell, int selected, float alph
             fillRect(SDL_FRect{x - th / 2, sy > 0 ? y : y - len, th, len}, c);
         }
     } else if (selected == 2) {
-        float glow = 0.7f + 0.3f * std::sin(pulse * 5.0f);
-        fillRoundedRect(rc, rc.w * 0.2f, rgba(120, 220, 255, (int)(130 * glow * alpha)));
+        float glow = 0.75f + 0.25f * std::sin(pulse * 5.0f);
+        fillRoundedRect(rc, rc.w * 0.2f, rgba(255, 210, 60, (int)(90 * glow * alpha)));
+        // 金色四角标 + 粗描边——比淡色填充醒目得多
+        SDL_FColor c = rgba(255, 190, 30, (int)(255 * alpha));
+        float m = rc.w * 0.05f, len = rc.w * 0.26f, th = rc.w * 0.075f;
+        for (int corner = 0; corner < 4; ++corner) {
+            float x = corner % 2 == 0 ? rc.x + m : rc.x + rc.w - m;
+            float y = corner < 2 ? rc.y + m : rc.y + rc.h - m;
+            float sx = corner % 2 == 0 ? 1 : -1, sy = corner < 2 ? 1 : -1;
+            fillRect(SDL_FRect{sx > 0 ? x : x - len, y - th / 2, len, th}, c);
+            fillRect(SDL_FRect{x - th / 2, sy > 0 ? y : y - len, th, len}, c);
+        }
     }
 }
 
