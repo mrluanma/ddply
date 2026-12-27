@@ -49,20 +49,17 @@
   <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
   <script>
     (function () {
-      // iOS 主屏幕 PWA (standalone) 的 window.innerHeight 少报一个状态栏高度
-      // （WebKit 长年 bug，不随 viewport-fit=cover 扩展、事后不修正也不触发
-      // resize）。SDL fill-document 按 innerHeight 定 canvas 尺寸，导致 canvas
-      // 比屏幕短一截：底部露出 body 背景色，且宽高比失真让棋盘变成高度约束、
-      // 棋子整体缩水。standalone 必然全屏，用 screen 物理尺寸（pt）直接替换。
+      // iOS 主屏幕 PWA (standalone) 的 window.innerHeight 不可信（WebKit 长年
+      // bug）：真机实测可视区域只有 visualViewport 报出的高度（793pt），底部
+      // 有系统级死区不渲染任何页面内容，而 innerHeight/screen.height 都是物理
+      // 高度 852——按它定 canvas 会把内容布局到不可见区域。visualViewport.height
+      // 是唯一与真实可视区域一致的数据源，且自适应：死区消失时它自动变大。
       // navigator.standalone 是 iOS 专有属性，桌面/Android PWA 不受影响。
       if (window.navigator.standalone !== true) return;
-      var physW = Math.min(screen.width, screen.height);
-      var physH = Math.max(screen.width, screen.height);
       function dims() {
-        var portrait = window.matchMedia
-          ? window.matchMedia('(orientation: portrait)').matches
-          : physH >= physW;
-        return portrait ? [physW, physH] : [physH, physW];
+        var vv = window.visualViewport;
+        if (vv && vv.height > 100) return [vv.width, vv.height];
+        return [window.innerWidth, window.innerHeight];
       }
       Object.defineProperty(window, 'innerWidth', {
         configurable: true, get: function () { return dims()[0]; }
@@ -70,6 +67,12 @@
       Object.defineProperty(window, 'innerHeight', {
         configurable: true, get: function () { return dims()[1]; }
       });
+      // visualViewport 变化（旋转/死区变化）时主动触发 resize 让 SDL 重读
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', function () {
+          window.dispatchEvent(new Event('resize'));
+        });
+      }
     })();
   </script>
   <script>
@@ -155,7 +158,7 @@
             'innerW/H: ' + window.innerWidth + 'x' + window.innerHeight,
             'screen: ' + screen.width + 'x' + screen.height,
             'avail: ' + screen.availWidth + 'x' + screen.availHeight,
-            'visVP: ' + vv.width.toFixed(0) + 'x' + vv.height.toFixed(0) + ' @' + (vv.scale || 0).toFixed(2),
+            'visVP: ' + vv.width.toFixed(0) + 'x' + vv.height.toFixed(0) + ' @' + (vv.scale || 0).toFixed(2) + ' offT:' + (vv.offsetTop || 0).toFixed(0) + ' offL:' + (vv.offsetLeft || 0).toFixed(0),
             'docEl: ' + document.documentElement.clientWidth + 'x' + document.documentElement.clientHeight,
             'canvasCss: ' + r.width.toFixed(0) + 'x' + r.height.toFixed(0),
             'canvasPx: ' + (c ? c.width + 'x' + c.height : '?'),
