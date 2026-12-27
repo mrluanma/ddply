@@ -49,6 +49,31 @@
   <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
   <script>
     (function () {
+      // iOS 主屏幕 PWA (standalone) 的 window.innerHeight 少报一个状态栏高度
+      // （WebKit 长年 bug，不随 viewport-fit=cover 扩展、事后不修正也不触发
+      // resize）。SDL fill-document 按 innerHeight 定 canvas 尺寸，导致 canvas
+      // 比屏幕短一截：底部露出 body 背景色，且宽高比失真让棋盘变成高度约束、
+      // 棋子整体缩水。standalone 必然全屏，用 screen 物理尺寸（pt）直接替换。
+      // navigator.standalone 是 iOS 专有属性，桌面/Android PWA 不受影响。
+      if (window.navigator.standalone !== true) return;
+      var physW = Math.min(screen.width, screen.height);
+      var physH = Math.max(screen.width, screen.height);
+      function dims() {
+        var portrait = window.matchMedia
+          ? window.matchMedia('(orientation: portrait)').matches
+          : physH >= physW;
+        return portrait ? [physW, physH] : [physH, physW];
+      }
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true, get: function () { return dims()[0]; }
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        configurable: true, get: function () { return dims()[1]; }
+      });
+    })();
+  </script>
+  <script>
+    (function () {
       // Neutralize preventDefault() for touch events so the browser can engage
       // compositor-level pinch recognition. SDL3's Emscripten wrapper calls
       // e.preventDefault() on touch pointer events, which would otherwise block
