@@ -85,6 +85,7 @@ struct App {
     float slideT = 0, slideDur = 0.28f;
     // 洗牌动画
     float shuffleT = 0;
+    bool shuffleFired = false;  // 重排在动画中点执行（先缩出后弹入）
 
     // 提示
     Pos hintA{-1, -1}, hintB{-1, -1};
@@ -367,9 +368,9 @@ struct App {
         if (!game.hasMoves() && !findProductiveDrag(dp, ddr, ddc, dst)) {
             if (game.shuffleCount < game.maxShuffles) {
                 game.decayObstacles();  // 软锁保险：冰/藤衰减一级
-                game.shuffle();
                 phase = Phase::Shuffling;
                 shuffleT = 0;
+                shuffleFired = false;
                 audio.play(Sfx::Shuffle);
                 addText(layout.boardRect.x + layout.boardRect.w / 2,
                         layout.boardRect.y + layout.boardRect.h / 2, "无可消组合，自动重排！",
@@ -438,15 +439,22 @@ struct App {
             hintB = b;
             hintTimer = 3.0f;
             audio.play(Sfx::Select);
+        } else {
+            // 死局反馈——红色醒目提示（点提示却无一可消时必须有响应）
+            audio.play(Sfx::Invalid);
+            addText(layout.boardRect.x + layout.boardRect.w / 2,
+                    layout.boardRect.y + layout.boardRect.h / 2, "死局了，快打乱！",
+                    rgba(255, 70, 50), 1.6f);
+            dirty = true;
         }
     }
 
     void manualShuffle() {
         if (phase != Phase::Idle) return;
         if (game.shuffleCount < game.maxShuffles) {
-            game.shuffle();
             phase = Phase::Shuffling;
             shuffleT = 0;
+            shuffleFired = false;
             audio.play(Sfx::Shuffle);
         }
     }
@@ -530,9 +538,23 @@ struct App {
                         dirty = true;
                     }
                 }
+                // 重排动画：前 0.25s 缩出，后 0.25s 弹入（带旋转）
+                float shuffleScale = 1.0f;
+                double shuffleAngle = 0.0;
+                if (phase == Phase::Shuffling) {
+                    if (shuffleT < 0.25f) {
+                        float k = shuffleT / 0.25f;
+                        shuffleScale = 1.0f - k;
+                        shuffleAngle = k * 90.0;
+                    } else {
+                        float k = (shuffleT - 0.25f) / 0.25f;
+                        shuffleScale = k;
+                        shuffleAngle = (1.0 - k) * -90.0;
+                    }
+                }
                 // 点按弹跳 + 摇头动画
-                float pieceScale = appearScale;
-                double pieceAngle = 0.0;
+                float pieceScale = appearScale * shuffleScale;
+                double pieceAngle = shuffleAngle;
                 for (auto& pa : pops) {
                     if (pa.p.r == r && pa.p.c == c) {
                         float k = pa.t / 0.1f;  // 原版 1→1.2→1 共 0.1s
@@ -942,6 +964,10 @@ struct App {
             dirty = true;
         } else if (phase == Phase::Shuffling) {
             shuffleT += dt;
+            if (!shuffleFired && shuffleT >= 0.25f) {
+                shuffleFired = true;
+                game.shuffle();  // 棋子缩到最小的瞬间换阵，视觉无感切换
+            }
             if (shuffleT >= 0.5f) {
                 phase = Phase::Idle;
                 if (!game.hasMoves()) {
