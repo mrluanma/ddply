@@ -715,7 +715,10 @@ void Renderer::drawRocketPiece(SDL_FRect rc, float scale, float alpha) {
 // 一个棋盘格：垫子 + 动物/障碍 + 选中态。
 // selected: 0 无, 1 选中, 2 提示高亮
 void Renderer::drawCell(SDL_FRect rc, const Cell& cell, int selected, float alpha, float pulse, int iconOffset, float pieceScale, double pieceAngle) {
-    if (cell.type == CellType::Empty && cell.word == 0) return;  // 空洞：透出背景
+    // 原版规则：瓷砖垫是棋子的一部分——无子即无垫，消除后透出背景（土壤）
+    bool hasContent = (cell.word != 0) ||
+                      (cell.type != CellType::Empty && cell.type != CellType::Normal);
+    if (!hasContent) return;
 
     drawTilePad(rc, alpha);
 

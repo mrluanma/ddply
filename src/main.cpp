@@ -408,9 +408,7 @@ struct App {
                 if (isHole) continue;  // 孔洞：透出土壤背景
                 SDL_FRect rc = cellRectScreen(r, c);
                 if (cell.type == CellType::Empty && cell.word == 0) {
-                    // 消除后的空格：保留瓷砖垫（视频版特征）
-                    rr.drawTilePad(rc, 1.0f);
-                    continue;
+                    continue;  // 消除后的空格：无子无垫，透出背景（原版规则）
                 }
 
                 // 消除动画中：被消的两子渐隐
@@ -431,11 +429,7 @@ struct App {
                         SDL_FPoint center = {rc.x + rc.w / 2, rc.y + rc.h / 2};
                         if (std::fabs(sp.x1 - center.x) < 1 && std::fabs(sp.y1 - center.y) < 1) skip = true;
                     }
-                    if (skip) {
-                        // 仍画垫子
-                        rr.drawTilePad(rc, 1.0f);
-                        continue;
-                    }
+                    if (skip) continue;  // 已滑走：无子无垫
                 }
 
                 // 拖动/回退中的链格跳过静态绘制（在拖动层按偏移重画，但仍画垫子）
@@ -443,10 +437,7 @@ struct App {
                     bool inChain = false;
                     for (const Pos& p : dragInfo.chain)
                         if (p.r == r && p.c == c) { inChain = true; break; }
-                    if (inChain) {
-                        rr.drawTilePad(rc, 1.0f);
-                        continue;
-                    }
+                    if (inChain) continue;  // 链子在拖动层整体绘制（含垫子），原位透出背景
                 }
 
                 // 入场级联：棋子按 (行+列) 对角线次序弹入（视频开局填充动画）
