@@ -96,7 +96,8 @@ struct App {
     Pos choiceA{-1, -1};              // 被拖的棋子（配对固定一端）
     std::vector<Pos> choiceCands;     // 各方向候选配对子
 
-    // 拖动提示：无直接对子时提示一个能促成消除的拖动（棋子红框+方向箭头）
+    // 拖动提示：无直接对子时提示一个能促成消除的拖动。
+    // 视觉与直接配对一致——红角标高亮抓取子起始位置（用户确认不画箭头）
     Pos dragHintPiece{-1, -1};
     int dragHintDr = 0, dragHintDc = 0, dragHintSteps = 0;
 
@@ -632,35 +633,6 @@ struct App {
                 Cell ghost{sp.word, sp.type};
                 rr.drawCell(rc, ghost, 0, 1.0f, pulse, game.levelNum * 7);
             }
-        }
-
-        // 拖动提示箭头：从抓取子中心沿拖动方向，脉动滑行暗示运动方向
-        if (hintTimer > 0 && dragHintPiece.r > 0 && !dragging) {
-            SDL_FPoint cc = cellCenter(dragHintPiece.r, dragHintPiece.c);
-            float pitch = layout.cellSize + layout.cellGap;
-            float sgn = dragHintSteps > 0 ? 1.0f : -1.0f;
-            float ux = dragHintDc * sgn, uy = dragHintDr * sgn;  // 单位方向(x=列,y=行)
-            float slide = (0.5f + 0.5f * std::sin(pulse * 6.0f)) * pitch * 0.25f;
-            float ax = cc.x + ux * (layout.cellSize * 0.45f + slide);
-            float ay = cc.y + uy * (layout.cellSize * 0.45f + slide);
-            float len = std::fabs((float)dragHintSteps) * pitch * 0.8f;
-            float ex = ax + ux * len, ey = ay + uy * len;
-            // 箭杆+箭头多边形（垂直向量 (-uy,ux)）
-            float sw = layout.cellSize * 0.09f;   // 杆半宽
-            float hw = layout.cellSize * 0.22f;   // 箭头半宽
-            float hl = layout.cellSize * 0.28f;   // 箭头长
-            float px = -uy, py = ux;
-            float bx = ex - ux * hl, by = ey - uy * hl;  // 箭头根部
-            SDL_FColor ac{255, 80, 70, 230};
-            SDL_FPoint shaft[4] = {
-                {ax + px * sw, ay + py * sw}, {ax - px * sw, ay - py * sw},
-                {bx - px * sw, by - py * sw}, {bx + px * sw, by + py * sw},
-            };
-            rr.fillConvex(shaft, 4, ac);
-            SDL_FPoint head[3] = {
-                {bx + px * hw, by + py * hw}, {bx - px * hw, by - py * hw}, {ex, ey},
-            };
-            rr.fillConvex(head, 3, ac);
         }
 
         // 拖动层：链上棋子按轴向偏移绘制。视觉锚点是原位+dragDelta；
