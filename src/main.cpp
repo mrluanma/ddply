@@ -463,7 +463,7 @@ struct App {
         if (game.findPair(a, b)) {
             hintA = a;
             hintB = b;
-            hintTimer = 3.0f;
+            hintTimer = 1.0f;  // 标志语义：>0 即显示，不再倒计时
             audio.play(Sfx::Select);
             return;
         }
@@ -476,7 +476,7 @@ struct App {
             dragHintDr = ddr;
             dragHintDc = ddc;
             dragHintSteps = dst;
-            hintTimer = 3.0f;
+            hintTimer = 1.0f;  // 标志语义：>0 即显示，不再倒计时
             audio.play(Sfx::Select);
             SDL_Log("hint: drag (%d,%d) dir(%d,%d) x%d", dp.r, dp.c, ddr, ddc, dst);
             return;
@@ -495,6 +495,7 @@ struct App {
             phase = Phase::Shuffling;
             shuffleT = 0;
             shuffleFired = false;
+            hintTimer = 0;  // 洗牌后棋子移位，高亮位置失效
             audio.play(Sfx::Shuffle);
         }
     }
@@ -919,6 +920,7 @@ struct App {
                 return;  // 不可拖（藤蔓/被夹死），保持点选语义
             }
             dragging = true;
+            hintTimer = 0;  // 拖动即用户操作，清除提示
             hasSelection = false;  // 拖动取消点选
         }
         // 沿轴投影位移（点积：正 = 沿轴正方向）并钳制在 [-maxBwd, maxFwd] * pitch
@@ -999,8 +1001,8 @@ struct App {
         if (renderMode) dirty = true;  // 帧流必须连续
 
         if (hintTimer > 0) {
-            hintTimer -= dt;
-            dirty = true;  // 高亮无动画驱动，须持续重绘（否则被 dirty 门控跳过）
+            dirty = true;  // 高亮无动画驱动，须持续重绘（否则被 dirty 门控跳过）。
+                           // 不计时消退——保持脉动直到用户操作（点选/消除/拖动/重排时清除）
         }
         if (choosing) dirty = true;  // 候选高亮脉动
 
