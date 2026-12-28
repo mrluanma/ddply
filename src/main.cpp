@@ -623,6 +623,31 @@ struct App {
             }
         }
 
+        // 拖动提示的目标位置（空格，棋盘循环画不到）——同款红角标+闪闪星
+        if (hintTimer > 0 && dragHintPiece.r > 0) {
+            int tr = dragHintPiece.r + dragHintDr * dragHintSteps;
+            int tc = dragHintPiece.c + dragHintDc * dragHintSteps;
+            if (tr >= 1 && tr <= kRows && tc >= 1 && tc <= kCols) {
+                SDL_FPoint cc0 = cellCenter(tr, tc);
+                rr.drawHintBrackets(SDL_FRect{cc0.x - cs / 2, cc0.y - cs / 2, cs, cs}, 1.0f, pulse);
+                // 三颗四角金星错相闪烁（同消除粒子的星形）
+                static const float kOff[3][2] = {{0, 0}, {-0.26f, -0.22f}, {0.24f, 0.26f}};
+                static const float kSize[3] = {0.20f, 0.13f, 0.11f};
+                for (int i = 0; i < 3; ++i) {
+                    float tw = std::sin(pulse * 4.0f + i * 2.1f);  // 错相脉动
+                    float sz = cs * kSize[i] * (0.75f + 0.45f * tw);
+                    if (sz < 1.0f) continue;
+                    float x = cc0.x + kOff[i][0] * cs, y = cc0.y + kOff[i][1] * cs;
+                    int alpha = (int)(160 + 95 * tw);
+                    SDL_FPoint star[8] = {
+                        {x, y - sz}, {x + sz * 0.25f, y - sz * 0.25f}, {x + sz, y}, {x + sz * 0.25f, y + sz * 0.25f},
+                        {x, y + sz}, {x - sz * 0.25f, y + sz * 0.25f}, {x - sz, y}, {x - sz * 0.25f, y - sz * 0.25f},
+                    };
+                    rr.fillConvex(star, 8, rgba(255, 225, 110, alpha));
+                }
+            }
+        }
+
         // 滑动动画层
         if (phase == Phase::Sliding) {
             float k = std::min(1.0f, slideT / slideDur);

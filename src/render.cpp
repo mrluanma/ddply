@@ -802,18 +802,23 @@ void Renderer::drawCell(SDL_FRect rc, const Cell& cell, int selected, float alph
             fillRect(SDL_FRect{x - th / 2, sy > 0 ? y : y - len, th, len}, c);
         }
     } else if (selected == 2) {
-        float glow = 0.75f + 0.25f * std::sin(pulse * 5.0f);
-        fillRoundedRect(rc, rc.w * 0.2f, rgba(255, 80, 50, (int)(100 * glow * alpha)));
-        // 红色四角标——与选中态的绿、瓷砖的米色强对比（用户确认更醒目）
-        SDL_FColor c = rgba(240, 50, 30, (int)(255 * alpha));
-        float m = rc.w * 0.05f, len = rc.w * 0.26f, th = rc.w * 0.075f;
-        for (int corner = 0; corner < 4; ++corner) {
-            float x = corner % 2 == 0 ? rc.x + m : rc.x + rc.w - m;
-            float y = corner < 2 ? rc.y + m : rc.y + rc.h - m;
-            float sx = corner % 2 == 0 ? 1 : -1, sy = corner < 2 ? 1 : -1;
-            fillRect(SDL_FRect{sx > 0 ? x : x - len, y - th / 2, len, th}, c);
-            fillRect(SDL_FRect{x - th / 2, sy > 0 ? y : y - len, th, len}, c);
-        }
+        drawHintBrackets(rc, alpha, pulse);
+    }
+}
+
+// 提示高亮（红角标+脉冲底）——可独立于棋子绘制，用于拖动提示的空目标格
+void Renderer::drawHintBrackets(SDL_FRect rc, float alpha, float pulse) {
+    float glow = 0.75f + 0.25f * std::sin(pulse * 5.0f);
+    fillRoundedRect(rc, rc.w * 0.2f, rgba(255, 80, 50, (int)(100 * glow * alpha)));
+    // 红色四角标——与选中态的绿、瓷砖的米色强对比（用户确认更醒目）
+    SDL_FColor c = rgba(240, 50, 30, (int)(255 * alpha));
+    float m = rc.w * 0.05f, len = rc.w * 0.26f, th = rc.w * 0.075f;
+    for (int corner = 0; corner < 4; ++corner) {
+        float x = corner % 2 == 0 ? rc.x + m : rc.x + rc.w - m;
+        float y = corner < 2 ? rc.y + m : rc.y + rc.h - m;
+        float sx = corner % 2 == 0 ? 1 : -1, sy = corner < 2 ? 1 : -1;
+        fillRect(SDL_FRect{sx > 0 ? x : x - len, y - th / 2, len, th}, c);
+        fillRect(SDL_FRect{x - th / 2, sy > 0 ? y : y - len, th, len}, c);
     }
 }
 

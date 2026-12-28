@@ -87,6 +87,7 @@ public:
     // One board cell: pad + creature/obstacle + selection highlight.
     // selected: 0 none, 1 selected, 2 hint glow. pulse is free-running seconds.
     void drawCell(SDL_FRect rc, const Cell& cell, int selected, float alpha, float pulse, int iconOffset, float pieceScale = 1.0f, double pieceAngle = 0.0);
+    void drawHintBrackets(SDL_FRect rc, float alpha, float pulse);  // 提示红角标（可画在空格上）
     void drawObstacleOverlay(SDL_FRect rc, CellType type, float alpha = 1.0f);
     void drawRocketPiece(SDL_FRect rc, float scale = 1.0f, float alpha = 1.0f);
     void drawObstacleSprite(int slot, SDL_FRect rc, float alpha = 1.0f);
