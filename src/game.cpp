@@ -196,7 +196,9 @@ EliminateResult Game::eliminate(int r1, int c1, int r2, int c2, uint64_t nowMs) 
         comboCount = 0;
     lastEliminateMs = nowMs;
 
-    bool rocket = board[r1][c1].word == kWordRocket || board[r1][c1].type == CellType::RocketCell;
+    // 火箭身份单一权威=word（用户确认修 type 双重判定 bug）：洗牌只重洗 word，
+    // 动物 word 流入火箭格后 type 残留 RocketCell——若按 type 判定会画出/轰出幻影火箭
+    bool rocket = board[r1][c1].word == kWordRocket;
     res.isRocketPair = rocket;
 
     // 波及障碍（两个端点各自的四邻）

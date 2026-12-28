@@ -764,7 +764,7 @@ void Renderer::drawCell(SDL_FRect rc, const Cell& cell, int selected, float alph
 
     drawTilePad(rc, alpha);
 
-    if (cell.word == kWordRocket || (cell.type == CellType::RocketCell && cell.word > 0)) {
+    if (cell.word == kWordRocket) {  // 权威=word，不看 type（洗牌后 type 与棋子脱钩）
         drawRocketPiece(rc, 1.0f, alpha);
     } else if (cell.word < 0) {
         // 障碍物：真实贴图
