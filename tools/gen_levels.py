@@ -97,7 +97,10 @@ def obstacles_for(level, rng):
     if level >= 15: spec.append((5, min(4 + level//10, 10)))   # 冰1
     if level >= 25: spec.append((9, min(2 + level//15, 6)))    # 藤蔓
     if level >= 35: spec.append((3, min(2 + level//20, 5)))    # 翻转
-    if level >= 45: spec.append((4, min(1 + level//25, 4)))    # 石头
+    # 石头（用户确认减少：原为 L45 起 2-4 个随机撒，碎盘过猛、直线规则下
+    # 结构性死局频发）——推迟到 L50 且至多 2 个，配合边缘偏好放置
+    if level >= 65: spec.append((4, 2))   # 石头
+    elif level >= 50: spec.append((4, 1))  # 石头
     if level >= 30 and level % 10 == 0: spec.append((6, 2))    # 少量双层冰
     return spec
 
@@ -136,6 +139,12 @@ def main():
         for typ, cnt in obstacles_for(lv, rng):
             cells = [(r, c) for r in range(ROWS) for c in range(COLS) if g[r][c] == 1]
             rng.shuffle(cells)
+            if typ == 4:
+                # 石头边缘偏好：距边≤1 的格子靠前排（中央石头会把行列直线
+                # 视野一刀两断，是石墙碎盘死局的主因；边缘石头几乎不伤连通）
+                edge = [p for p in cells if p[0] <= 1 or p[0] >= ROWS - 2 or p[1] <= 1 or p[1] >= COLS - 2]
+                inner = [p for p in cells if p not in edge]
+                cells = edge + inner
             # 藤蔓/翻转格仍是棋子位（含在 slots 中）不影响奇偶；
             # 冰/石头占位障碍计数需保偶——最后一个类型调整凑偶
             for r, c in cells[:cnt]:
