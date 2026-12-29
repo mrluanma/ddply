@@ -7,7 +7,6 @@ END=${2:-100}
 for n in $(seq $START $END); do
   out="recordings/levels/level-$(printf %03d $n).mp4"
   if [ -f "$out" ]; then echo "level $n skip (exists)"; continue; fi
-  tv="/tmp/ddply-lv$N-v.mp4"; ta="/tmp/ddply-lv$N-a.raw"
   tv="/tmp/ddply-lv${n}-v.mp4"; ta="/tmp/ddply-lv${n}-a.raw"
   rm -f "$tv" "$ta"
   DDPLY_LEVEL=$n DDPLY_AUTO=1 DDPLY_VIDEO="$tv" \
