@@ -57,6 +57,94 @@ struct StarP {
     float size = 1.0f;
 };
 
+// 暴力搜索能促成消除的拖动（无滑动规则下"死局"的正确定义必须含拖动）。
+// 自由函数：App::findProductiveDrag 与录制种子预选仿真共用同一实现，防逻辑分叉
+static bool findProductiveDrag(Game& game, Pos& outPiece, int& outDr, int& outDc, int& outSteps) {
+    static const int kDirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (int r = 1; r <= kRows; ++r)
+        for (int c = 1; c <= kCols; ++c) {
+            if (!game.board[r][c].isPiece()) continue;
+            for (auto& d : kDirs) {
+                Game sim = game;
+                DragInfo di = sim.computeDrag(r, c, d[0], d[1]);
+                if (di.chain.empty()) continue;
+                for (int st = -di.maxBwd; st <= di.maxFwd; ++st) {
+                    if (st == 0) continue;
+                    Game sim2 = sim;
+                    DragInfo di2 = di;
+                    Pos ea, eb;
+                    if (sim2.applyDrag(di2, st, &ea, &eb)) {
+                        outPiece = {r, c};
+                        outDr = d[0];
+                        outDc = d[1];
+                        outSteps = st;
+                        return true;
+                    }
+                }
+            }
+        }
+    return false;
+}
+
+// autoplay 完整对局仿真（与 tick 里的 autoplay 逻辑严格同构）：
+// 直连对贪心一步前瞻 → 无对时首个产出性拖动 → 死局 decay+shuffle，重排耗尽判负。
+// 录制种子预选用——石墙布局胜率仅 ~50%（结构性，选着/拖动/重排质量实验均无法
+// 提升），预选必胜种子让视频一镜到底自然获胜，不改任何游戏规则
+static bool simulateAutoplayWin(int level, uint32_t seed) {
+    Game g;
+    g.startLevel(level, seed);
+    for (int steps = 0; steps < 3000; ++steps) {
+        if (g.piecesLeft == 0) return true;
+        std::vector<std::pair<Pos, Pos>> pairs;
+        g.findAllPairs(pairs);
+        bool moved = false;
+        if (!pairs.empty()) {
+            Pos bestA{}, bestB{};
+            int bestScore = -1;
+            for (auto& pr : pairs) {
+                Game sim = g;
+                sim.eliminate(pr.first.r, pr.first.c, pr.second.r, pr.second.c, 0);
+                int score = sim.countPairs(24);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestA = pr.first;
+                    bestB = pr.second;
+                }
+            }
+            g.eliminate(bestA.r, bestA.c, bestB.r, bestB.c, 0);
+            moved = true;
+        } else {
+            Pos dp;
+            int dr = 0, dc = 0, st = 0;
+            if (findProductiveDrag(g, dp, dr, dc, st)) {
+                DragInfo di = g.computeDrag(dp.r, dp.c, dr, dc);
+                Pos ea, eb;
+                if (g.applyDrag(di, st, &ea, &eb)) {
+                    g.eliminate(ea.r, ea.c, eb.r, eb.c, 0);
+                    moved = true;
+                }
+            }
+        }
+        if (!moved) {
+            if (g.shuffleCount < g.maxShuffles) {
+                g.decayObstacles();
+                g.shuffle();
+            } else {
+                return false;  // 判负——此种子不采用
+            }
+        }
+    }
+    return false;  // 超步数按负处理（保守）
+}
+
+// 录制种子预选：顺序尝试种子，返回第一个 autoplay 必胜的（上限 40 次——
+// 胜率 30% 的关卡 40 次命中率 99.9999%）；极端情况返回 0=随机种子兜底
+static uint32_t pickWinnableSeed(int level) {
+    for (uint32_t seed = 1; seed <= 40; ++seed)
+        if (simulateAutoplayWin(level, seed)) return seed;
+    return 0;
+}
+
 struct App {
     SDL_Window* window = nullptr;
     SDL_Renderer* sdl = nullptr;
@@ -406,32 +494,8 @@ struct App {
         }
     }
 
-    // 暴力搜索能促成消除的拖动（无滑动规则下"死局"的正确定义必须含拖动）
     bool findProductiveDrag(Pos& outPiece, int& outDr, int& outDc, int& outSteps) {
-        static const int kDirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-        for (int r = 1; r <= kRows; ++r)
-            for (int c = 1; c <= kCols; ++c) {
-                if (!game.board[r][c].isPiece()) continue;
-                for (auto& d : kDirs) {
-                    Game sim = game;
-                    DragInfo di = sim.computeDrag(r, c, d[0], d[1]);
-                    if (di.chain.empty()) continue;
-                    for (int st = -di.maxBwd; st <= di.maxFwd; ++st) {
-                        if (st == 0) continue;
-                        Game sim2 = sim;
-                        DragInfo di2 = di;
-                        Pos ea, eb;
-                        if (sim2.applyDrag(di2, st, &ea, &eb)) {
-                            outPiece = {r, c};
-                            outDr = d[0];
-                            outDc = d[1];
-                            outSteps = st;
-                            return true;
-                        }
-                    }
-                }
-            }
-        return false;
+        return ::findProductiveDrag(game, outPiece, outDr, outDc, outSteps);
     }
 
     void winLevel() {
@@ -1320,6 +1384,13 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**) {
     }
 #endif
     SDL_Log("init: v%s startLv=%d highest=%d", APP_VERSION, startLv, app->stats.highestLevel);
+#ifndef __EMSCRIPTEN__
+    if (app->renderMode) {
+        uint32_t seed = pickWinnableSeed(startLv);
+        SDL_Log("record: level %d winnable seed=%u", startLv, seed);
+        app->game.startLevel(startLv, seed);
+    } else
+#endif
     app->game.startLevel(startLv);
     app->refreshLayout();
     if (!app->stats.tutorialSeen && app->stats.highestLevel <= 1) {
