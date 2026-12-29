@@ -711,8 +711,12 @@ struct App {
             SDL_RenderFillRect(sdl, &full);
             SDL_SetRenderDrawBlendMode(sdl, SDL_BLENDMODE_BLEND);
         }
-        SDL_RenderPresent(sdl);
+        // 不在这里 present——录制模式的像素回读必须在 present 之前执行
+        //（Metal 后端 present 后回读头几帧拿不到内容，首帧黑屏的根因），
+        // 统一由 tick 的调用点按 draw→capture→present 顺序执行
     }
+
+    void present() { SDL_RenderPresent(sdl); }
 
     void drawHUD() {
         const Layout& L = layout;
@@ -1163,11 +1167,15 @@ struct App {
 
         if (dirty) {
             draw();
+#ifndef __EMSCRIPTEN__
+            if (renderMode) captureFrame();  // present 前回读，避免首帧黑屏
+#endif
+            present();
             dirty = false;
         }
-
 #ifndef __EMSCRIPTEN__
-        if (renderMode) captureFrame();
+        else if (renderMode)
+            captureFrame();  // 防御：renderMode 强制 dirty 本不会走到这
 #endif
     }
 

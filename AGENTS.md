@@ -97,6 +97,9 @@ atlas，`font init failed` 全游戏文字丢失的教训）。
 - dirty 渲染门控：**纯状态视觉（无动画驱动）必须在 tick 里持续置 dirty**
   ——提示高亮曾因此被永久跳过（输入/查找全正常就是画不出来）
 - 拖动链与回退动画共用结构体——新按下须先收尾旧回退，否则互相践踏
+- **像素回读必须在 SDL_RenderPresent 之前**——Metal 后端 present 后回读
+  头几帧拿不到内容（录屏首帧黑屏根因）。draw() 不含 present，
+  tick 按 draw→capture→present 顺序执行
 - 关卡空洞格有棋子时**必须渲染**（原版 isValidPosition 只查矩形边界，
   棋子合法入洞）——整格跳过会让棋子"消失"直到下次拖动
 - **火箭身份单一权威=word==9002，绝不要看 type==RocketCell**——shuffle 只
