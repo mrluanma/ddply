@@ -430,19 +430,75 @@ void Game::decayObstacles() {
 }
 
 void Game::shuffle() {
-    // 收集可动棋子（Normal/Flip/Vine/Rocket 棋子）的 word，洗牌重填，直到有解
-    for (int attempt = 0; attempt < 500; ++attempt) {
-        std::vector<Pos> slots;
-        std::vector<int> words;
+    // 收集可动棋子（Normal/Flip/Rocket 棋子）的 word
+    std::vector<Pos> slots;
+    std::vector<int> words;
+    for (int r = 1; r <= kRows; ++r)
+        for (int c = 1; c <= kCols; ++c) {
+            const Cell& cell = board[r][c];
+            if (!cell.isPiece()) continue;
+            if (!cellCanMove(r, c)) continue;
+            slots.push_back({r, c});
+            words.push_back(cell.word);
+        }
+    if (slots.empty()) return;
+
+    // 终局聚拢撒放（用户确认方案A）：稀疏残局（≤40 子）时原位洗牌救不了死局——
+    // 残子困在固定位置、任何排列都可能无对（结构性死局的微观机制：
+    // 配不上对的棋子事实钉死，被挡对子永封）。改为把棋子聚拢撒到棋盘上
+    // 连续的空格段——紧密排列天然大量直线对。密集中盘仍用原位置换（扰动小）
+    if ((int)slots.size() <= 40) {
+        // 可入格：棋盘内、非障碍、无藤蔓锁定子的格子（空格+可动子现位）
+        std::vector<Pos> cells;
         for (int r = 1; r <= kRows; ++r)
             for (int c = 1; c <= kCols; ++c) {
                 const Cell& cell = board[r][c];
-                if (!cell.isPiece()) continue;
-                if (!cellCanMove(r, c)) continue;
-                slots.push_back({r, c});
-                words.push_back(cell.word);
+                if (!inBoard[r][c]) continue;
+                if (cell.word < 0) continue;                          // 障碍（含冰）
+                if (cell.word > 0 && !cellCanMove(r, c)) continue;    // 藤蔓锁定子原地不动
+                cells.push_back({r, c});
             }
-        if (slots.empty()) return;
+        if ((int)cells.size() >= (int)words.size()) {
+            // 先把可动子从原位取出
+            for (const Pos& p : slots) board[p.r][p.c].word = 0;
+            // best-of-60：随机连续段（reading order 序列里取连续 N 格，环绕）
+            // + 随机词序，取可消对最多的撒法
+            int n = (int)cells.size(), need = (int)words.size();
+            std::vector<Pos> bestPos;
+            std::vector<int> bestWords;
+            int bestScore = -1;
+            for (int attempt = 0; attempt < 60; ++attempt) {
+                int start = (int)rng.bounded((uint64_t)n);
+                std::vector<int> w = words;
+                for (int i = (int)w.size() - 1; i > 0; --i) {
+                    int j = (int)rng.bounded((uint64_t)(i + 1));
+                    std::swap(w[i], w[j]);
+                }
+                std::vector<Pos> pos;
+                for (int i = 0; i < need; ++i) pos.push_back(cells[(start + i) % n]);
+                for (int i = 0; i < need; ++i) board[pos[i].r][pos[i].c].word = w[i];
+                int sc = countPairs(999);
+                for (int i = 0; i < need; ++i) board[pos[i].r][pos[i].c].word = 0;  // 复原试错
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    bestPos = pos;
+                    bestWords = w;
+                }
+            }
+            // 最优撒法落定；空壳格（type 被消除抹成 Empty）补回 Normal
+            for (int i = 0; i < need; ++i) {
+                Cell& tc = board[bestPos[i].r][bestPos[i].c];
+                tc.word = bestWords[i];
+                if (tc.type == CellType::Empty) tc.type = CellType::Normal;
+            }
+            shuffleCount++;
+            return;
+        }
+        // 可入格不足（理论不发生：可动子现位即可入）——落到原位置换兜底
+    }
+
+    // 密集局面：原位置换，直到有解
+    for (int attempt = 0; attempt < 500; ++attempt) {
         for (int i = (int)words.size() - 1; i > 0; --i) {
             int j = (int)rng.bounded((uint64_t)(i + 1));
             std::swap(words[i], words[j]);
